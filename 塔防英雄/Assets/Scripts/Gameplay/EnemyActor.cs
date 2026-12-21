@@ -64,7 +64,7 @@ namespace Game.Gameplay
         /// 按敌人类型生成对应剪影与碰撞体。对象池复用同一实例时若类型不同才重建，
         /// 保证四种敌人剪影可分辨，同时让 Q 技能的范围判定能命中。
         /// </summary>
-        private void EnsureVisual(EnemyConfig config)
+        internal void EnsureVisual(EnemyConfig config)
         {
             string enemyId = config != null ? config.EnemyId : "grunt";
             if (_visualRoot != null && _visualEnemyId == enemyId) return;

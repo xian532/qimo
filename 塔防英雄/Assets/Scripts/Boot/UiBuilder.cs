@@ -313,13 +313,17 @@ namespace Game.Boot
             Place(refs.TitleText,left,302,255,560,124);
             refs.SubtitleText=CreateText(root,"Subtitle","暮 谷 战 役     /     选 择 防 线",21,TextAnchor.MiddleCenter,Teal,font);
             Place(refs.SubtitleText,left,302,150,490,42);
-            refs.LevelButtons=new Button[3];refs.LevelLabels=new Text[3];
+            refs.LevelButtons=new Button[3];refs.LevelLabels=new Text[3];refs.LevelStars=new Text[3];
             for(int i=0;i<3;i++)
             {
                 string label=levelNames!=null && i<levelNames.Length?levelNames[i]:"关卡 "+(i+1);
                 refs.LevelButtons[i]=CreateButton(root,"Level"+(i+1),"0"+(i+1)+"      "+label,font,Ink,TextLight,out refs.LevelLabels[i]);
                 Place(refs.LevelButtons[i],left,302,58-i*81,410,67);
-                refs.LevelLabels[i].fontSize=26;
+                refs.LevelLabels[i].fontSize=25;
+                refs.LevelLabels[i].alignment=TextAnchor.MiddleLeft;
+                refs.LevelLabels[i].rectTransform.offsetMin=new Vector2(26,0);
+                refs.LevelStars[i]=CreateText(refs.LevelButtons[i].transform,"Best","未通关",19,TextAnchor.MiddleRight,Brass,font);
+                Place(refs.LevelStars[i],new Vector2(1,.5f),-73,0,96,39);
             }
             refs.StartButton=CreateButton(root,"Start","出 战     /     ENTER",font,Brass,Ink,out _);
             Place(refs.StartButton,left,302,-244,410,76);
@@ -391,56 +395,32 @@ namespace Game.Boot
         {
             var root = CreateRect(canvasRoot, "EndScreen", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
-            var bg = CreateImage(root, "Background", new Color(0.05f, 0.04f, 0.07f, 0.88f));
-            bg.rectTransform.anchorMin = Vector2.zero;
-            bg.rectTransform.anchorMax = Vector2.one;
-            bg.rectTransform.offsetMin = Vector2.zero;
-            bg.rectTransform.offsetMax = Vector2.zero;
-
+            var mid = new Vector2(.5f, .5f);
+            var dim = Slab(root, mid, 0, 0, 8000, 5000, new Color32(5, 13, 25, 167));
+            dim.raycastTarget = true;
+            Slab(root, mid, 0, 0, 820, 570, new Color32(10, 25, 39, 249));
+            Slab(root, mid, 0, 284, 820, 4, Brass);
             var refs = new EndScreen.EndScreenRefs();
-
-            refs.ResultText = CreateText(root, "Result", "关卡完成", 60, TextAnchor.UpperCenter, Accent, font);
-            refs.ResultText.rectTransform.anchorMin = new Vector2(0.5f, 1f);
-            refs.ResultText.rectTransform.anchorMax = new Vector2(0.5f, 1f);
-            refs.ResultText.rectTransform.sizeDelta = new Vector2(700f, 80f);
-            refs.ResultText.rectTransform.anchoredPosition = new Vector2(0f, -160f);
-
-            refs.StarText = CreateText(root, "Stars", "★★★", 54, TextAnchor.UpperCenter, Accent, font);
-            refs.StarText.rectTransform.anchorMin = new Vector2(0.5f, 1f);
-            refs.StarText.rectTransform.anchorMax = new Vector2(0.5f, 1f);
-            refs.StarText.rectTransform.sizeDelta = new Vector2(700f, 70f);
-            refs.StarText.rectTransform.anchoredPosition = new Vector2(0f, -250f);
-
-            refs.StatsText = CreateText(root, "Stats", "", 28, TextAnchor.UpperCenter, TextLight, font);
-            refs.StatsText.rectTransform.anchorMin = new Vector2(0.5f, 1f);
-            refs.StatsText.rectTransform.anchorMax = new Vector2(0.5f, 1f);
-            refs.StatsText.rectTransform.sizeDelta = new Vector2(700f, 140f);
-            refs.StatsText.rectTransform.anchoredPosition = new Vector2(0f, -330f);
-
-            refs.RestartButton = CreateButton(root, "Restart", "再来一局", font, Accent, new Color(0.06f, 0.05f, 0.09f), out _);
-            var restartRect = refs.RestartButton.GetComponent<RectTransform>();
-            restartRect.anchorMin = new Vector2(0.5f, 0.5f);
-            restartRect.anchorMax = new Vector2(0.5f, 0.5f);
-            restartRect.sizeDelta = new Vector2(260f, 54f);
-            restartRect.anchoredPosition = new Vector2(-150f, -60f);
-
-            refs.MenuButton = CreateButton(root, "Menu", "返回主菜单", font,
-                new Color(0.30f, 0.32f, 0.40f, 0.95f), TextLight, out _);
-            var menuRect = refs.MenuButton.GetComponent<RectTransform>();
-            menuRect.anchorMin = new Vector2(0.5f, 0.5f);
-            menuRect.anchorMax = new Vector2(0.5f, 0.5f);
-            menuRect.sizeDelta = new Vector2(260f, 54f);
-            menuRect.anchoredPosition = new Vector2(150f, -60f);
-
-            var mid=new Vector2(.5f,.5f);
-            var card=Slab(root,mid,0,0,688,566,Ink);
-            card.transform.SetSiblingIndex(1);
-            Slab(root,mid,0,282,688,5,Brass);
-            Place(refs.ResultText,mid,0,168,600,90);
-            Place(refs.StarText,mid,0,78,620,80);
-            Place(refs.StatsText,mid,0,-55,600,140);
-            Place(restartRect,mid,-150,-201,268,60);
-            Place(menuRect,mid,150,-201,268,60);
+            Text Line(string id, int size, int y, int h, Color tone)
+            {
+                var text = CreateText(root, id, "", size, TextAnchor.MiddleCenter, tone, font);
+                Place(text, mid, 0, y, 768, h);
+                return text;
+            }
+            refs.Chapter = Line("Chapter", 23, 222, 42, Teal);
+            refs.ResultText = Line("Result", 50, 153, 82, new Color32(255,239,201,255));
+            refs.ResultText.fontStyle = FontStyle.Bold;
+            refs.StarText = Line("Stars", 46, 74, 62, Brass);
+            Slab(root, mid, 0, 20, 688, 2, new Color32(58,88,103,255));
+            refs.StatsText = Line("Stats", 26, -48, 113, TextLight);
+            refs.StatsText.lineSpacing = 1.25f;
+            refs.Detail = Line("Detail", 21, -127, 48, Teal);
+            refs.RestartButton = CreateButton(root, "Restart", "再来一局", font, Sea, TextLight, out _);
+            refs.MenuButton = CreateButton(root, "Menu", "返回主菜单", font, Sea, TextLight, out _);
+            refs.NextButton = CreateButton(root, "Next", "进军下一关", font, Brass, Ink, out refs.NextLabel);
+            Place(refs.RestartButton, mid, -240, -210, 204, 66);
+            Place(refs.MenuButton, mid, -21, -210, 204, 66);
+            Place(refs.NextButton, mid, 220, -210, 248, 66);
             var screen = root.gameObject.AddComponent<EndScreen>();
             screen.Bind(refs);
             screen.gameObject.SetActive(false);

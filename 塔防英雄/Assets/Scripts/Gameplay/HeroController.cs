@@ -31,7 +31,23 @@ namespace Game.Gameplay
         }
         float protectedUntil;
         public bool Protected => Time.time < protectedUntil;
-        public EnemyActor LockedTarget { get; set; }
+        EnemyActor lockedTarget;
+        public EnemyActor LockedTarget
+        {
+            get => lockedTarget;
+            set
+            {
+                if (ReferenceEquals(lockedTarget, value)) return;
+                ResetApproach();
+                lockedTarget = value;
+            }
+        }
+
+        public void ResetApproach()
+        {
+            pressTime = 0f;
+            AtMeleeLimit = false;
+        }
         public bool ActionView { get; set; }
         int ignoreClicksUntil = -1;
         bool MouseReady => !ActionView || (Application.isFocused &&
@@ -85,6 +101,7 @@ namespace Game.Gameplay
         private float _moveLogTimer;
         float dash, dashCd, regen, lastStrike;
         int combo;
+        public int StrikeStage {get; private set;}
         Vector3 dashDir;
         public int ReviveIn=>Mathf.CeilToInt(_respawnRemaining);
         public string DashText=>dashCd>0?$"突进 {Mathf.CeilToInt(dashCd)}s":"突进";
@@ -125,22 +142,22 @@ namespace Game.Gameplay
         }
         void OnApplicationFocus(bool focus)
         {
-            if (!focus) Progress?.Save();
+            if (!focus) { ResetApproach(); Progress?.Save(); }
             else ignoreClicksUntil = Time.frameCount + 1;
         }
 
         /// <summary>由引导层注入英雄配置。</summary>
-        public void Initialize(HeroConfig config)
+        public void Initialize(HeroConfig config, HeroProgress campaign = null)
         {
             _config = config;
             _stateMachine.Reset(HeroState.Idle);
             Progress?.Save();
-            Progress=new HeroProgress();
+            Progress=campaign ?? new HeroProgress();
             effects?.Clear();
             effects=null;
             LockedTarget = null;
             ActionView = false;
-            AtBoundary=false;
+            AtBoundary=AtMeleeLimit=false; pressTime=0;
             Parries=Counters=DamageTaken=0;
             nextParry=counterUntil=parryUntil=0;
             lastGuard=false;
@@ -167,7 +184,7 @@ namespace Game.Gameplay
 
         private void Update()
         {
-            if (_config == null || Time.timeScale <= 0) return;
+            if (_config == null || Time.timeScale <= 0) { ResetApproach(); return; }
 
             if(effects==null && GameEconomy.Waves)
                 effects=new HeroEffects(transform,GameEconomy.Waves.transform.parent);
@@ -204,6 +221,8 @@ namespace Game.Gameplay
             }
         }
 
+        float pressTime;
+        public bool AtMeleeLimit { get; private set; }
         public bool AtBoundary { get; private set; }
         private static Vector2 ReadMove()
         {
@@ -257,6 +276,8 @@ namespace Game.Gameplay
                 }
             }
 
+            AtMeleeLimit=false;
+            if(!orbit || vertical<.7f || Mathf.Abs(horizontal)>.1f || dash>0) pressTime=0;
             if(Guarding) _knockbackVelocity=Vector3.zero;
             Vector3 velocity=desired*(_config.MoveSpeed*(Guarding ? .68f : 1f))+_knockbackVelocity;
             // 击退叠加时速度上限为 knockbackSpeed
@@ -278,9 +299,15 @@ namespace Game.Gameplay
                 focus.y=0;
                 float distance=Vector3.Distance(transform.position,focus);
                 float comfort=Mathf.Min(_config.AttackRange*.85f,LockedTarget.Boss!=null?1.85f:1.15f);
+                // 保留短按的安全距离，持续前进可进入内圈，松开时不强制弹回。
+                float inner=Mathf.Min(comfort,LockedTarget.Boss!=null?1.05f:.7f);
+                if(distance>comfort+.1f) pressTime=0;
+                else if(vertical>=.7f && Mathf.Abs(horizontal)<=.1f) pressTime+=Mathf.Min(.05f,Time.deltaTime);
+                if(pressTime>=.32f) comfort=inner;
                 float approach=Vector3.Dot(velocity,forward)*Time.deltaTime;
+                AtMeleeLimit=vertical>.1f && Mathf.Abs(horizontal)<.1f && distance<=inner+.03f;
                 float radius=Mathf.Max(Mathf.Min(distance,comfort),distance-approach);
-                if(distance<comfort)radius=Mathf.Max(radius,Mathf.Min(comfort,distance+Time.deltaTime*4));
+                if(distance<inner)radius=Mathf.Max(radius,Mathf.Min(inner,distance+Time.deltaTime*4));
                 float travel=Vector3.Dot(velocity,right)*Time.deltaTime;
                 float degrees=travel/Mathf.Max(.25f,(distance+radius)*.5f)*Mathf.Rad2Deg;
                 next=focus-Quaternion.AngleAxis(-degrees,Vector3.up)*forward*radius;
@@ -299,7 +326,7 @@ namespace Game.Gameplay
             if (facing.sqrMagnitude > .01f)
                 transform.rotation = Quaternion.RotateTowards(transform.rotation,
                     Quaternion.LookRotation(facing), _config.TurnSpeedDegrees * Time.deltaTime);
-            _stateMachine.TryChange(desired.sqrMagnitude > .01f ? HeroState.Moving : HeroState.Idle);
+            _stateMachine.TryChange(!AtMeleeLimit && desired.sqrMagnitude > .01f ? HeroState.Moving : HeroState.Idle);
         }
 
         private void UpdateAttack()
@@ -327,6 +354,8 @@ namespace Game.Gameplay
                 transform.rotation = Quaternion.LookRotation(toTarget.normalized, Vector3.up);
             }
 
+            if(!CounterReady){combo=Time.time-lastStrike>1.5f?1:combo+1;lastStrike=Time.time;}
+            StrikeStage=CounterReady?4:combo;
             GameEvents.RaiseMeleeSwing(transform.position, transform.forward);
 
             if(CounterReady)
@@ -339,11 +368,20 @@ namespace Game.Gameplay
                 GameEvents.RaiseHeroAbilityUsed("counter");
                 GameEvents.RaiseSplashEffect(_currentTarget.position,1.8f);
                 victim.TakeDamage(Mathf.RoundToInt(AttackPower*3.5f),transform.position);
-                Explain("破势反击");
+                bool boosted=false;
+                foreach(var tower in TowerRegistry.All)
+                {
+                    if(!tower || !tower.IsAlive || (tower.transform.position-transform.position).sqrMagnitude>36f)continue;
+                    tower.ApplyResonanceBuff(3f);
+                    GameEvents.RaiseIceEffect(tower.transform.position,3f);
+                    boosted=true;
+                }
+                Explain(boosted?"反击共鸣   附近塔攻速 +30%  3秒":"破势反击");
                 return;
             }
-            combo=Time.time-lastStrike>1.5f?1:combo+1;lastStrike=Time.time;
+
             if(combo>=3){
+                GameEvents.RaiseHeroAbilityUsed("finisher");
                 combo=0;
                 float radius=_config.AttackRange+.7f;
                 GameEvents.RaiseSplashEffect(transform.position,radius);

@@ -71,6 +71,11 @@ namespace Game.Boot
         private int _leakedEnemies;
         private float _battleStartTime;
         private bool _quitOnFinish;
+        private bool _won;
+        private HeroProgress _campaign;
+        private int _earnedAtStart;
+        private int _built;
+        private int _upgraded;
 
         public int LevelIndex => _levelIndex;
 
@@ -97,6 +102,12 @@ namespace Game.Boot
             BuildUi();
             EnsureHero();
 
+            var args = System.Environment.GetCommandLineArgs();
+            if (System.Array.Exists(args, arg =>
+                arg.Equals("-ew-autoplay", System.StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("-ew-movetest", System.StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("-ew-viewtest", System.StringComparison.OrdinalIgnoreCase)))
+                _campaign = HeroProgress.Simulation();
             LoadLevel(0);
             _book.WarmUp(_hero);
 
@@ -329,6 +340,9 @@ namespace Game.Boot
                 yield break;
             }
 
+            HideVista();
+            _startScreen.Hide();
+            _hero.enabled = true;
             Vector3 before = _hero.transform.position;
             HeroController.SimulatedInput = new Vector2(1f, 0f);
             yield return new WaitForSecondsRealtime(1.5f);
@@ -556,6 +570,7 @@ namespace Game.Boot
 
             _endScreen = UiBuilder.BuildEndScreen(_canvas.transform, _font);
             _endScreen.OnRestartRequested += RestartLevel;
+            _endScreen.OnNextRequested += NextLevel;
             _endScreen.OnMenuRequested += ReturnToMenu;
 
             _pausePanel = UiBuilder.BuildPauseScreen(_canvas.transform, _font,
@@ -646,7 +661,11 @@ namespace Game.Boot
 
             _trial=false;
             _duelist=null;
-            _hero.Initialize(_heroConfig);
+            if (_hero.Progress != null && !_hero.Progress.InTrial) _campaign = _hero.Progress;
+            _hero.Initialize(_heroConfig, _campaign);
+            _campaign = _hero.Progress;
+            _startScreen.SelectLevel(_levelIndex, false);
+            RefreshRecords();
             _hero.enabled = false;
             _hero.transform.position = level.HeroSpawnPosition;
             var approach = level.PathPoints[0] - level.HeroSpawnPosition;
@@ -676,6 +695,12 @@ namespace Game.Boot
             SyncView();
         }
 
+        private void RefreshRecords()
+        {
+            for (int i = 0; i < _levels.Length; ++i)
+                if (_levels[i]) _startScreen.SetRecord(i, _campaign.BestStars(_levels[i].LevelId));
+        }
+
         bool _trial;
         EnemyActor _duelist;
         private void StartTrial()
@@ -683,9 +708,12 @@ namespace Game.Boot
             if (_battleStarted) return;
             HideVista();
             // 试炼复用第一关的空地，菜单保留玩家选择的战役关卡。
+            int selected = _startScreen.SelectedLevel;
             if(_levelIndex!=0) LoadLevel(0);
+            _startScreen.SelectLevel(selected, false);
             _trial=true;
             _startScreen.Hide();
+            _campaign = _hero.Progress;
             _hero.StartTrial();
             _hud.ShowChallenge(_hero);
             _world.Root.Find("BuildSlots")?.gameObject.SetActive(false);
@@ -918,6 +946,10 @@ namespace Game.Boot
 
             // 结算统计在开战时清零，战斗期间持续累计
             _killedEnemies = 0;
+            _built = _upgraded = 0;
+            if (!_trial) _campaign = _hero.Progress;
+            _earnedAtStart = _hero.Progress.SessionEarned;
+            _won = false;
             _leakedEnemies = 0;
             _battleStartTime = Time.time;
 
@@ -959,6 +991,9 @@ namespace Game.Boot
         {
             if (_battleFinished) return;
             if(_book.Visible)ToggleBook();
+            _won = victory;
+            var level = _levels[_levelIndex];
+            bool record = !_trial && victory && _hero.Progress.RecordVictory(level.LevelId, _leakedEnemies);
             _hero.enabled = false;
             _battleFinished = true;
             SyncView();
@@ -976,10 +1011,25 @@ namespace Game.Boot
             if (_endScreen != null)
             {
                 if(_trial)_endScreen.ShowTrial(victory,_hero,Time.time-_battleStartTime);
-                else _endScreen.Show(victory, _killedEnemies, _leakedEnemies, Time.time - _battleStartTime);
+                else
+                {
+                    RefreshRecords();
+                    var next = victory && _levelIndex + 1 < _levels.Length ? _levels[_levelIndex + 1] : null;
+                    _endScreen.Show(victory, _killedEnemies, _leakedEnemies, Time.time - _battleStartTime,
+                        level.DisplayName, next ? next.DisplayName : null, record, _hero.Progress.SessionEarned - _earnedAtStart, _built, _upgraded);
+                }
             }
 
             if (_audio != null) _audio.PlaySfx(victory ? "sfx_boss_roar" : "sfx_leak_base", 0.9f);
+        }
+
+        private void NextLevel()
+        {
+            if (!_battleFinished || !_won || _trial || _levelIndex + 1 >= _levels.Length || !_levels[_levelIndex + 1]) return;
+            SetPaused(false);
+            _endScreen.Hide();
+            LoadLevel(_levelIndex + 1);
+            OnStartRequested();
         }
 
         private void RestartLevel()
@@ -987,8 +1037,9 @@ namespace Game.Boot
             SetPaused(false);
             if (_endScreen != null) _endScreen.Hide();
             bool again=_trial;
+            int selected = _startScreen.SelectedLevel;
             LoadLevel(_levelIndex);
-            if(again){ StartTrial(); return; }
+            if(again){ _startScreen.SelectLevel(selected, false); StartTrial(); return; }
             if (_hud != null) _hud.gameObject.SetActive(true);
             OnStartRequested();
         }
@@ -1064,12 +1115,19 @@ namespace Game.Boot
             }
         }
 
+        void SyncBookInput()
+        {
+            // 书页切换不改变视角，不重复布局 HUD 或重置锁敌。
+            if(_cameraRig)_cameraRig.SetInput(_hero.ActionView && !_book.Visible && !IsPaused() && !_pausePanel.activeSelf);
+            _hudClicks.enabled=!_hero.ActionView && !_book.Visible;
+        }
+
         private void CloseBook()
         {
             _book.Hide();
             _hudLayer.enabled=true;
             Time.timeScale=_resumeSpeed>0 ? _resumeSpeed : 1f;
-            SyncView();
+            SyncBookInput();
             if(_audio!=null)_audio.ResumeAll();
         }
 
@@ -1084,7 +1142,7 @@ namespace Game.Boot
                 _book.Show(_hero);
                 _hudLayer.enabled=false;
                 Time.timeScale=0;
-                SyncView();
+                SyncBookInput();
                 if(_audio!=null)_audio.PauseAll();
             }
             UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null);
@@ -1126,6 +1184,7 @@ namespace Game.Boot
             GameEvents.BattleStateChanged += OnBattleStateChanged;
             GameEvents.ActorSpawned += OnActorSpawned;
             GameEvents.TowerBuilt += OnTowerBuilt;
+            GameEvents.TowerUpgraded += CountUpgrade;
             GameEvents.EnemyKilled += OnEnemyKilled;
             GameEvents.EnemyLeaked += OnEnemyLeaked;
             GameEvents.EnemyDamaged += OnEnemyDamaged;
@@ -1146,6 +1205,7 @@ namespace Game.Boot
             GameEvents.BattleStateChanged -= OnBattleStateChanged;
             GameEvents.ActorSpawned -= OnActorSpawned;
             GameEvents.TowerBuilt -= OnTowerBuilt;
+            GameEvents.TowerUpgraded -= CountUpgrade;
             GameEvents.EnemyKilled -= OnEnemyKilled;
             GameEvents.EnemyLeaked -= OnEnemyLeaked;
             GameEvents.EnemyDamaged -= OnEnemyDamaged;
@@ -1170,10 +1230,11 @@ namespace Game.Boot
             bar.Initialize(enemy);
         }
 
+        private void CountUpgrade(string id) { _upgraded++; }
         private void OnTowerBuilt(string towerId) {
             var slot = _world.Build.SelectedSlot;
             if (_cameraRig && slot && slot.Tower) _cameraRig.AddStructure(slot.Tower.transform);
-            PlaySfx("sfx_build_tower"); if(_hud)_hud.SetInteractionHint("已建造   ·   点击塔身后按 U 升级"); }
+            _built++; PlaySfx("sfx_build_tower"); if(_hud)_hud.SetInteractionHint("已建造   ·   点击塔身后按 U 升级"); }
         private void OnEnemyKilled(int enemyId)
         {
             if (_hero.LockedTarget && _hero.LockedTarget.GetInstanceID() == enemyId) LockOn(null);
@@ -1187,7 +1248,13 @@ namespace Game.Boot
             if (_hero.LockedTarget && _hero.LockedTarget.GetInstanceID() == enemyId) LockOn(null);
             _leakedEnemies++;
         }
-        private void OnEnemyDamaged(int enemyId, int damage) => PlaySfx("sfx_hit_flesh", 0.3f);
+        int lastHitFrame=-1;
+        private void OnEnemyDamaged(int enemyId, int damage)
+        {
+            if(lastHitFrame==Time.frameCount)return;
+            lastHitFrame=Time.frameCount;
+            PlaySfx("sfx_hit_flesh", 0.3f);
+        }
         private void OnWaveStarted(int levelIndex, int waveIndex)
         {
             _hero.Progress.Save();
@@ -1197,7 +1264,7 @@ namespace Game.Boot
         private void OnHeroAbilityUsed(string abilityId) => PlaySfx(
             abilityId=="windup"?"sfx_cutscene_rumble":abilityId=="slam"?"sfx_skill_nova":
             abilityId=="fury"?"sfx_boss_roar":abilityId=="parry"?"sfx_skill_bulwark":
-            abilityId=="counter"?"sfx_hit_crit":
+            abilityId=="counter" || abilityId=="finisher"?"sfx_hit_crit":
             abilityId=="heal"?"sfx_pickup_shard":abilityId=="frost"?"sfx_skill_bulwark":
             abilityId=="block"?"sfx_hit_armor":abilityId=="sun"?"sfx_hit_crit":"sfx_skill_nova");
         private void OnResonanceActivated() => PlaySfx("sfx_switch_resonante");

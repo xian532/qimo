@@ -88,7 +88,6 @@ namespace Game.Gameplay
         public void ChooseTowerType(TowerConfig config)
         {
             ClearSelection();
-            GameEconomy.SelectedTowerCost=-1;
             ChosenTower = config;
         }
 
@@ -96,6 +95,7 @@ namespace Game.Gameplay
         {
             SelectedSlot = null;
             PendingTower = null;
+            GameEconomy.SelectedTowerCost = -1;
             foreach (var s in _slots)
             {
                 s.SetPreview(null);

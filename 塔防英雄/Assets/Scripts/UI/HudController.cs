@@ -317,7 +317,13 @@ namespace Game.UI
                 if(!fightingBoss)
                 {
                     if(w.Preparation>0)_waveText.text=$"布防  {Mathf.CeilToInt(w.Preparation)} 秒    G 提前开波  +{Mathf.Min(20,Mathf.CeilToInt(w.Preparation*2))}";
-                    else if(w.WaveActive)_previewText.text=$"场上敌人   {w.AliveEnemyCount}";
+                    else if(w.WaveActive)
+                    {
+                        int alive=w.AliveEnemyCount, pending=w.PendingEnemyCount;
+                        _previewText.text=pending>0
+                            ? (alive==0 ? $"敌军增援中   /   还有 {pending} 名" : $"场上 {alive}   /   待入场 {pending}")
+                            : (alive==1 ? "最后一名敌人" : alive==0 ? "本波已清空" : $"场上敌人   {alive}");
+                    }
                     else _previewText.text="防线稳固";
                 }
                 status.text=h.IsDead?"灵体移动中    /    无法攻击":$"空格  {h.DashText}     R  {(traps ? traps.Status : "地刺")}     {(challenge?"Esc  暂停":"V  视角")}";
@@ -353,7 +359,8 @@ namespace Game.UI
             bar.State.text=!Application.isFocused?"点击游戏画面恢复键盘操作":
                 h.AtBoundary?"已到地图边缘，请向内移动":
                 h.IsDead?$"灵体   /   WASD 移动     {h.ReviveIn} 秒后复活":
-                h.Protected?"复活保护中":Time.time<h.NoticeUntil?h.Notice:"";
+                h.Protected?"复活保护中":Time.time<h.NoticeUntil?h.Notice:
+                h.AtMeleeLimit?"已贴身   A / D 绕行   S 后退   空格穿身":"";
             bar.Reward.text=Time.time<p.RewardUntil?$"+ {p.RecentReward} 经验":"";
             for(int i=0;i<HeroProgress.Count;i++)
             {
@@ -377,7 +384,7 @@ namespace Game.UI
             if (_upgradeButtonText != null)
             {
                 _upgradeButtonText.text = GameEconomy.SelectedTowerCost >= 0
-                    ? $"升级塔 ({GameEconomy.SelectedTowerCost} 金币)"
+                    ? (GameEconomy.SelectedTowerCost == 0 ? "免费升级" : $"升级塔 ({GameEconomy.SelectedTowerCost} 金币)")
                     : "升级塔";
                 if (_upgradeButton != null)
                 {

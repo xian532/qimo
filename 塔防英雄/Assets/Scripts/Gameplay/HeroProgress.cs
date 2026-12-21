@@ -30,12 +30,21 @@ namespace Game.Gameplay
         {
             public int level=1, xp;
             public int[] ranks={1,0,0,0};
+            public Medal[] medals;
+        }
+
+        [System.Serializable]
+        sealed class Medal
+        {
+            public string levelId;
+            public int stars;
         }
 
         readonly string key;
         Record data;
         bool dirty;
         public int XP => data.xp;
+        public int SessionEarned { get; private set; }
         public int Level => data.level;
         public int LevelCost => Level>=LevelCap ? -1 : 40+20*(Level-1);
         public int Rank(int slot) => data.ranks[slot];
@@ -64,17 +73,49 @@ namespace Game.Gameplay
             for(int i=0;i<Count;i++) data.ranks[i]=Mathf.Clamp(data.ranks[i],i==0?1:0,MaxRank);
         }
 
-        public bool InTrial => key == null;
+        public bool InTrial { get; }
+        public bool IsTemporary => key == null;
+
+        // 自动试玩使用独立内存记录，保留经验与升级逻辑，既不加载也不覆写战役。
+        public static HeroProgress Simulation() => new HeroProgress(new Record(), false);
+
+        public int BestStars(string levelId)
+        {
+            if (data.medals == null || string.IsNullOrEmpty(levelId)) return 0;
+            foreach (var m in data.medals)
+                if (m != null && m.levelId == levelId) return Mathf.Clamp(m.stars, 0, 3);
+            return 0;
+        }
+
+        public static int Score(bool won, int leaks) => !won ? 0 : leaks <= 0 ? 3 : leaks <= 3 ? 2 : 1;
+
+        public bool RecordVictory(string levelId, int leaks)
+        {
+            if (InTrial || string.IsNullOrEmpty(levelId)) return false;
+            int stars = Score(true, leaks);
+            if (BestStars(levelId) >= stars) return false;
+            var medals = data.medals ?? System.Array.Empty<Medal>();
+            int i = System.Array.FindIndex(medals, m => m != null && m.levelId == levelId);
+            if (i < 0)
+            {
+                i = medals.Length;
+                System.Array.Resize(ref medals, i + 1);
+            }
+            medals[i] = new Medal {levelId = levelId, stars = stars};
+            data.medals = medals;
+            dirty = true;
+            return true;
+        }
 
         // 固定试炼配置只驻留内存，不读写战役的经验和技能。
-        private HeroProgress(Record trial) { data=trial; }
+        private HeroProgress(Record record, bool trial=true) { data=record; InTrial=trial; }
         public static HeroProgress Trial() => new HeroProgress(new Record {
             level=5, xp=0, ranks=new[]{2,2,2,2}
         });
 
         public void Save()
         {
-            if(InTrial || !dirty) return;
+            if(IsTemporary || !dirty) return;
             PlayerPrefs.SetString(key,JsonUtility.ToJson(data));
             PlayerPrefs.Save();
             dirty=false;
@@ -93,6 +134,7 @@ namespace Game.Gameplay
         {
             if(InTrial || amount<=0)return;
             data.xp+=amount;
+            SessionEarned+=amount;
             dirty=true;
         }
 

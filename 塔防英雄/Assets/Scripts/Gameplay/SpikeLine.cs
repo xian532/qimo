@@ -19,7 +19,8 @@ namespace Game.Gameplay
         Transform shield,sword,bootL,bootR,bandL,bandR,mantle;
         float walk;
         Vector3 previous;
-        float swing;
+        float swing, swingDuration;
+        int strike;
         public void Begin(HeroController owner)
         {
             hero=owner;
@@ -42,7 +43,11 @@ namespace Game.Gameplay
             GameEvents.HeroAbilityUsed-=Resonate;
             GameEvents.MeleeSwing-=Slash;
         }
-        void Slash(Vector3 pos, Vector3 dir){swing=.28f;}
+        void Slash(Vector3 pos, Vector3 dir)
+        {
+            strike=hero.StrikeStage;
+            swing=swingDuration=strike==3?.38f:strike==4?.24f:.28f;
+        }
         void Resonate(string id)
         {
             if(!hero || id!="nova" || Time.timeScale<=0)return;
@@ -114,8 +119,11 @@ namespace Game.Gameplay
             }
             if(sword){
                 swing=Mathf.Max(0,swing-Time.deltaTime);
-                float arc=Mathf.Sin(swing*Mathf.PI/.28f);
-                sword.localRotation=hero.Guarding?Quaternion.Euler(15,0,-48):Quaternion.Euler(18+arc*78,-arc*55,-12);
+                float phase=swingDuration>0?1-swing/swingDuration:1;
+                float arc=swing>0?Mathf.Sin(phase*Mathf.PI):0;
+                float yaw=strike==2?48:strike==3?Mathf.Lerp(115,-115,phase):strike==4?0:-55;
+                float pitch=strike==3?92:strike==4?68:78;
+                sword.localRotation=hero.Guarding?Quaternion.Euler(15,0,-48):Quaternion.Euler(18+arc*pitch,arc*yaw,-12+(strike==4?28:0)*arc);
             }
             if(!hero.IsDead && Input.GetKeyDown(KeyCode.R) && Time.time>=deploy)Place();
             foreach(var p in plates){

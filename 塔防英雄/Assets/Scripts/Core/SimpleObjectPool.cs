@@ -34,6 +34,7 @@ namespace Game.Core
 
         public int ActiveCount => _active.Count;
         public int IdleCount => _idle.Count;
+        public PooledObject NextIdle => _idle.Count > 0 ? _idle.Peek() : null;
 
         public void Configure(PooledObject prefab)
         {

@@ -21,7 +21,7 @@ namespace Game.UI
             public Text VersionText;
             public Text SubtitleText;
             public Button[] LevelButtons;
-            public Text[] LevelLabels;
+            public Text[] LevelLabels, LevelStars;
         }
 
         [SerializeField] private Button _startButton, _trialButton;
@@ -33,6 +33,7 @@ namespace Game.UI
         [SerializeField] private Text _subtitleText;
         [SerializeField] private Button[] _levelButtons;
         [SerializeField] private Text[] _levelLabels;
+        private Text[] _levelStars;
 
         /// <summary>玩家点击「开始」时触发（使用当前选中的关卡）。</summary>
         public System.Action OnStartRequested, OnTrialRequested;
@@ -60,6 +61,7 @@ namespace Game.UI
             _subtitleText = refs.SubtitleText;
             _levelButtons = refs.LevelButtons;
             _levelLabels = refs.LevelLabels;
+            _levelStars = refs.LevelStars;
 
             if (_levelButtons != null)
             {
@@ -93,9 +95,16 @@ namespace Game.UI
             }
         }
 
-        private void SelectLevel(int index)
+        public void SetRecord(int index, int stars)
         {
-            _selectedLevel = Mathf.Clamp(index, 0, 2);
+            if (_levelStars == null || index < 0 || index >= _levelStars.Length) return;
+            _levelStars[index].text = stars > 0 ? new string('★', stars) + new string('☆', 3 - stars) : "未通关";
+            _levelStars[index].color = stars > 0 ? new Color32(255,198,103,255) : new Color32(144,170,182,255);
+        }
+
+        public void SelectLevel(int index, bool notify=true)
+        {
+            _selectedLevel = Mathf.Clamp(index, 0, _levelButtons.Length-1);
             if (_levelLabels != null)
             {
                 for (int i = 0; i < _levelLabels.Length; i++)
@@ -107,7 +116,7 @@ namespace Game.UI
                         : new Color(0.78f, 0.80f, 0.86f);
                 }
             }
-            OnLevelRequested?.Invoke(_selectedLevel);
+            if (notify) OnLevelRequested?.Invoke(_selectedLevel);
         }
 
         void Update()

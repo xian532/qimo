@@ -16,7 +16,7 @@ namespace Game.Gameplay
         [SerializeField] private SimpleObjectPool _enemyPool;
 
         private Dictionary<string, EnemyConfig> _enemyConfigs = new Dictionary<string, EnemyConfig>();
-        private readonly List<EnemyActor> _spawned = new List<EnemyActor>();
+
 
         private int _currentWaveIndex = -1;
         private int _aliveEnemies;
@@ -28,6 +28,7 @@ namespace Game.Gameplay
         public int WaveCount => _level != null ? _level.WaveCount : 0;
         public bool WaveActive => _waveActive;
         public int AliveEnemyCount => _aliveEnemies;
+        public int PendingEnemyCount { get; private set; }
 
         public void Initialize(LevelConfig level, SimpleObjectPool enemyPool, HeroController hero,
             Dictionary<string, EnemyConfig> enemyConfigs)
@@ -37,7 +38,22 @@ namespace Game.Gameplay
             _hero = hero;
             _enemyConfigs = enemyConfigs ?? new Dictionary<string, EnemyConfig>();
 
-            if (_enemyPool != null) EnemyPoolRegistry.SetPool(_enemyPool);
+            if (_enemyPool != null)
+            {
+                EnemyPoolRegistry.SetPool(_enemyPool);
+                // 在关卡装配时准备栈顶敌人的外观，不激活、不注册、不发出生事件。
+                if (_enemyPool.NextIdle is EnemyActor first && level && level.WaveCount > 0)
+                {
+                    var groups = level.Waves[0].Composition;
+                    if (groups == null) return;
+                    foreach (var group in groups)
+                    {
+                        if (group.Count <= 0 || !_enemyConfigs.TryGetValue(group.EnemyId, out var cfg) || !cfg) continue;
+                        first.EnsureVisual(cfg);
+                        break;
+                    }
+                }
+            }
         }
 
         /// <summary>开始整关的波次循环。</summary>
@@ -111,7 +127,11 @@ namespace Game.Gameplay
             if (waveIndex < 0 || waveIndex >= waves.Length) yield break;
 
             var wave = waves[waveIndex];
+            PendingEnemyCount = 0;
             if (wave.Composition == null) yield break;
+            foreach (var group in wave.Composition)
+                if (group.Count > 0 && _enemyConfigs.ContainsKey(group.EnemyId))
+                    PendingEnemyCount += group.Count;
 
             foreach (var comp in wave.Composition)
             {
@@ -127,7 +147,9 @@ namespace Game.Gameplay
                     SpawnEnemy(config);
                     _aliveEnemies++;
 
-                    if (comp.SpawnInterval > 0f)
+                    // 只在后面还有敌人时等待，保留编队之间的间隔。
+                    PendingEnemyCount--;
+                    if (PendingEnemyCount > 0 && comp.SpawnInterval > 0f)
                     {
                         yield return new WaitForSeconds(comp.SpawnInterval);
                     }
@@ -142,6 +164,7 @@ namespace Game.Gameplay
             boss.transform.position=at;
             boss.transform.LookAt(_hero.transform.position);
             boss.Boss.Trial=true;
+            PendingEnemyCount=0;
             _aliveEnemies=1;
             _waveActive=true;
             return boss;
@@ -165,7 +188,7 @@ namespace Game.Gameplay
             }
 
             enemy.Initialize(config, _level.PathPoints, _hero);
-            _spawned.Add(enemy);
+
             return enemy;
         }
 
