@@ -1,0 +1,16 @@
+{
+  "name": "EmberWatch.Data",
+  "rootNamespace": "Game.Data",
+  "references": [
+    "EmberWatch.Core"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

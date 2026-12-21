@@ -1,0 +1,137 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 89b77486de780c54b9b775e7ec2a208f, type: 3}
+  m_Name: LevelConfig_L2
+  m_EditorClassIdentifier: 
+  _levelId: L2
+  _displayName: "\u65AD\u88C2\u56DE\u5ECA"
+  _pathPoints:
+  - {x: -15, y: 0, z: 10}
+  - {x: -15, y: 0, z: -10}
+  - {x: -5, y: 0, z: -10}
+  - {x: -5, y: 0, z: 10}
+  - {x: 5, y: 0, z: 10}
+  - {x: 5, y: 0, z: -10}
+  - {x: 15, y: 0, z: -10}
+  - {x: 15, y: 0, z: 8}
+  _buildSlots:
+  - {x: -17.2, y: 0, z: 0}
+  - {x: -12.8, y: 0, z: 6}
+  - {x: -12.8, y: 0, z: -4}
+  - {x: -7.2, y: 0, z: -12.2}
+  - {x: -2.8, y: 0, z: 12.2}
+  - {x: 2.8, y: 0, z: 12.2}
+  - {x: 7.2, y: 0, z: 7.8}
+  - {x: 2.8, y: 0, z: -2}
+  - {x: 7.2, y: 0, z: -12.2}
+  - {x: 12.8, y: 0, z: -12.2}
+  - {x: 17.2, y: 0, z: 0}
+  - {x: 12.8, y: 0, z: 5.8}
+  _basePosition: {x: 15.8, y: 0, z: 8}
+  _heroSpawnPosition: {x: -10, y: 0, z: 0}
+  _groundSize: 40
+  _baseMaxHealth: 20
+  _startingGold: 220
+  _wavePreviewSeconds: 3
+  _waves:
+  - _label: "W1 \u8BD5\u63A2"
+    _composition:
+    - _enemyId: grunt
+      _count: 10
+      _spawnInterval: 0.85
+      _firstDelay: 0
+    - _enemyId: runner
+      _count: 4
+      _spawnInterval: 0.5
+      _firstDelay: 0.8
+    _isBreather: 0
+    _isBoss: 0
+  - _label: "W2 \u63A8\u8FDB"
+    _composition:
+    - _enemyId: grunt
+      _count: 8
+      _spawnInterval: 0.7
+      _firstDelay: 0
+    - _enemyId: runner
+      _count: 6
+      _spawnInterval: 0.45
+      _firstDelay: 0.8
+    - _enemyId: brute
+      _count: 2
+      _spawnInterval: 1.1
+      _firstDelay: 1.6
+    _isBreather: 0
+    _isBoss: 0
+  - _label: "W3 \u5598\u606F"
+    _composition:
+    - _enemyId: grunt
+      _count: 10
+      _spawnInterval: 0.7
+      _firstDelay: 0
+    - _enemyId: runner
+      _count: 5
+      _spawnInterval: 0.45
+      _firstDelay: 0.8
+    _isBreather: 1
+    _isBoss: 0
+  - _label: "W4 \u56F4\u653B"
+    _composition:
+    - _enemyId: grunt
+      _count: 12
+      _spawnInterval: 0.6
+      _firstDelay: 0
+    - _enemyId: runner
+      _count: 8
+      _spawnInterval: 0.4
+      _firstDelay: 0.8
+    - _enemyId: brute
+      _count: 3
+      _spawnInterval: 1
+      _firstDelay: 1.4
+    _isBreather: 0
+    _isBoss: 0
+  - _label: "W5 \u5598\u606F"
+    _composition:
+    - _enemyId: grunt
+      _count: 8
+      _spawnInterval: 0.65
+      _firstDelay: 0
+    - _enemyId: runner
+      _count: 8
+      _spawnInterval: 0.4
+      _firstDelay: 0.8
+    - _enemyId: brute
+      _count: 3
+      _spawnInterval: 1
+      _firstDelay: 1.4
+    _isBreather: 1
+    _isBoss: 0
+  - _label: "W6 \u9996\u9886"
+    _composition:
+    - _enemyId: boss
+      _count: 1
+      _spawnInterval: 1
+      _firstDelay: 0
+    - _enemyId: grunt
+      _count: 12
+      _spawnInterval: 0.55
+      _firstDelay: 1.2
+    - _enemyId: runner
+      _count: 8
+      _spawnInterval: 0.4
+      _firstDelay: 0.8
+    - _enemyId: brute
+      _count: 6
+      _spawnInterval: 0.9
+      _firstDelay: 2.4
+    _isBreather: 0
+    _isBoss: 1

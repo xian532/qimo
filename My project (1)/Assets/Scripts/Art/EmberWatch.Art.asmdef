@@ -1,0 +1,17 @@
+{
+  "name": "EmberWatch.Art",
+  "rootNamespace": "Game.Art",
+  "references": [
+    "EmberWatch.Core",
+    "EmberWatch.Data"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

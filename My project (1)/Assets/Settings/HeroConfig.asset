@@ -1,0 +1,61 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a45453d98b9f1ab4cbe7fc406e1942e0, type: 3}
+  m_Name: HeroConfig
+  m_EditorClassIdentifier: 
+  _maxHealth: 200
+  _moveSpeed: 5.5
+  _turnSpeedDegrees: 720
+  _knockbackSpeed: 7
+  _regenDelay: 4
+  _regenPerSecond: 3
+  _hitStunSeconds: 0.15
+  _respawnSeconds: 5
+  _attackDamage: 16
+  _attackInterval: 0.6
+  _attackRange: 2.2
+  _novaLevels:
+  - _radius: 2.5
+    _damage: 22
+    _cooldown: 8
+    _crystalCost: 0
+    _duration: 0
+  - _radius: 3.2
+    _damage: 30
+    _cooldown: 8
+    _crystalCost: 6
+    _duration: 0
+  - _radius: 3.8
+    _damage: 38
+    _cooldown: 6.5
+    _crystalCost: 12
+    _duration: 0
+  _bulwarkLevels:
+  - _radius: 0
+    _damage: 0
+    _cooldown: 20
+    _crystalCost: 0
+    _duration: 4
+  - _radius: 0
+    _damage: 0
+    _cooldown: 20
+    _crystalCost: 8
+    _duration: 4
+  - _radius: 0
+    _damage: 0
+    _cooldown: 18
+    _crystalCost: 14
+    _duration: 5
+  _auraRadius: 6
+  _auraAttackReduction: 0.15
+  _visualScale: {x: 0.9, y: 1.8, z: 0.9}
+  _bodyColor: {r: 0.9098039, g: 0.5137255, b: 0.22745098, a: 1}

@@ -1,0 +1,22 @@
+{
+  "name": "EmberWatch.Boot",
+  "rootNamespace": "Game.Boot",
+  "references": [
+    "EmberWatch.Core",
+    "EmberWatch.Data",
+    "EmberWatch.Art",
+    "EmberWatch.Gameplay",
+    "EmberWatch.Presentation",
+    "EmberWatch.UI",
+    "Unity.Timeline"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

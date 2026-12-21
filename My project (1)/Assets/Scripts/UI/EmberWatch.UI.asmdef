@@ -1,0 +1,19 @@
+{
+  "name": "EmberWatch.UI",
+  "rootNamespace": "Game.UI",
+  "references": [
+    "EmberWatch.Art",
+    "EmberWatch.Core",
+    "EmberWatch.Data",
+    "EmberWatch.Gameplay"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

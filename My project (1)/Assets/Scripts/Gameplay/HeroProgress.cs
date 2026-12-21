@@ -1,0 +1,136 @@
+﻿using UnityEngine;
+using Game.Data;
+
+namespace Game.Gameplay
+{
+    // The indices are stable save slots. New skills must be appended.
+    public enum ArtId { Quake, Frost, Sunfall, Renewal }
+
+    public readonly struct ArtStats
+    {
+        public readonly float Power, Radius, Cooldown, Duration;
+        public ArtStats(float power,float radius,float cooldown,float duration=0)
+        {
+            Power=power;
+            Radius=radius;
+            Cooldown=cooldown;
+            Duration=duration;
+        }
+    }
+
+    public sealed class HeroProgress
+    {
+        public const int Count=4, MaxRank=3, LevelCap=10, HealthStep=20, AttackStep=2;
+        public static readonly string[] Names={"裂地","霜环","落日","回春"};
+        public static readonly KeyCode[] Keys={KeyCode.Q,KeyCode.Z,KeyCode.X,KeyCode.T};
+        static readonly int[] Tuition={0,30,50,40};
+
+        [System.Serializable]
+        sealed class Record
+        {
+            public int level=1, xp;
+            public int[] ranks={1,0,0,0};
+        }
+
+        readonly string key;
+        Record data;
+        bool dirty;
+        public int XP => data.xp;
+        public int Level => data.level;
+        public int LevelCost => Level>=LevelCap ? -1 : 40+20*(Level-1);
+        public int Rank(int slot) => data.ranks[slot];
+        public int RecentReward {get; private set;}
+        public float RewardUntil {get; private set;}
+        public int Cost(int slot)
+        {
+            int rank=Rank(slot);
+            if(rank>=MaxRank) return -1;
+            return rank==0 ? Tuition[slot] : 65*rank;
+        }
+
+        public HeroProgress(string saveKey="EmberWatch.Hero.v1")
+        {
+            key=saveKey;
+            string json=PlayerPrefs.GetString(key,"");
+            if(json.Length>0)
+            {
+                try { data=JsonUtility.FromJson<Record>(json); }
+                catch(System.ArgumentException) { Debug.LogWarning("英雄记录无法读取"); }
+            }
+            if(data==null) data=new Record();
+            data.level=Mathf.Clamp(data.level,1,LevelCap);
+            data.xp=Mathf.Max(0,data.xp);
+            System.Array.Resize(ref data.ranks,Count);
+            for(int i=0;i<Count;i++) data.ranks[i]=Mathf.Clamp(data.ranks[i],i==0?1:0,MaxRank);
+        }
+
+        public bool InTrial => key == null;
+
+        // 固定试炼配置只驻留内存，不读写战役的经验和技能。
+        private HeroProgress(Record trial) { data=trial; }
+        public static HeroProgress Trial() => new HeroProgress(new Record {
+            level=5, xp=0, ranks=new[]{2,2,2,2}
+        });
+
+        public void Save()
+        {
+            if(InTrial || !dirty) return;
+            PlayerPrefs.SetString(key,JsonUtility.ToJson(data));
+            PlayerPrefs.Save();
+            dirty=false;
+        }
+
+        public void Reward(string enemyId)
+        {
+            if(InTrial)return;
+            int amount=enemyId=="boss"?80:enemyId=="brute"?12:enemyId=="runner"?5:4;
+            RecentReward=(Time.time<RewardUntil?RecentReward:0)+amount;
+            RewardUntil=Time.time+1.25f;
+            AddExperience(amount);
+        }
+
+        internal void AddExperience(int amount)
+        {
+            if(InTrial || amount<=0)return;
+            data.xp+=amount;
+            dirty=true;
+        }
+
+        internal bool LevelUp()
+        {
+            int price=LevelCost;
+            if(price<=0 || XP<price)return false;
+            data.xp-=price;
+            data.level++;
+            dirty=true;
+            Save();
+            return true;
+        }
+
+        public bool Train(int slot)
+        {
+            if(slot<0 || slot>=Count)return false;
+            int price=Cost(slot);
+            if(price<=0 || XP<price)return false;
+            data.xp-=price;
+            data.ranks[slot]++;
+            dirty=true;
+            Save();
+            return true;
+        }
+
+        public static ArtStats Stats(HeroConfig config,int slot,int rank)
+        {
+            int step=Mathf.Clamp(rank,1,MaxRank)-1;
+            switch((ArtId)slot)
+            {
+                case ArtId.Frost: return new ArtStats(18+12*step,4+step*.5f,12-step,3+step);
+                case ArtId.Sunfall: return new ArtStats(84+38*step,2.2f+.4f*step,12-step);
+                case ArtId.Renewal: return new ArtStats(60+30*step,0,24-3*step);
+                default:
+                    var q=config.GetAbilityLevel(AbilityKind.Nova,step+1);
+                    return new ArtStats(q.Damage,q.Radius,q.Cooldown);
+            }
+        }
+    }
+}

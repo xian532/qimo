@@ -1,0 +1,25 @@
+{
+  "name": "EmberWatch.Editor",
+  "rootNamespace": "Game.Editor",
+  "references": [
+    "EmberWatch.Core",
+    "EmberWatch.Data",
+    "EmberWatch.Art",
+    "EmberWatch.Gameplay",
+    "EmberWatch.Presentation",
+    "EmberWatch.UI",
+    "EmberWatch.Boot",
+    "Unity.Timeline"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
