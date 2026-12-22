@@ -44,11 +44,31 @@ namespace Game.Gameplay
             return gem;
         }
 
+        int FindSpark()
+        {
+            // Reuse inactive gems before growing the pool. When saturated,
+            // prefer the oldest flight and break ties in emission order.
+            int empty=-1, oldest=next;
+            for(int i=0;i<sparks.Length;i++)
+            {
+                int slot=(next+i)%sparks.Length;
+                ref Spark spark=ref sparks[slot];
+                if(!spark.visual)
+                {
+                    if(empty<0)empty=slot;
+                }
+                else if(!spark.visual.gameObject.activeSelf)return slot;
+                else if(spark.age>sparks[oldest].age)oldest=slot;
+            }
+            return empty>=0?empty:oldest;
+        }
+
         public void Collect(Vector3 at,bool boss)
         {
             int count=boss?5:1;
             for(int i=0;i<count;i++)
             {
+                next=FindSpark();
                 ref Spark s=ref sparks[next];
                 next=(next+1)%sparks.Length;
                 if(!s.visual)s.visual=Gem(0xFFCE59);

@@ -43,7 +43,7 @@ namespace Game.Core
         public static event Action<string> HeroAbilityUsed;         // (abilityId)
 
         // --- 表现 ---
-        public static event Action<Vector3, Vector3> MeleeSwing;    // (origin, forward)
+        public static event Action<Vector3, Vector3, int> MeleeSwing;    // (contact, forward, stage)
         public static event Action<Vector3, float> SplashEffect;    // (position, radius)
         public static event Action<Vector3, float> IceEffect;       // (position, radius)
         public static event Action<Vector3> HeroDeathEffect;
@@ -71,7 +71,7 @@ namespace Game.Core
         public static void RaiseShardPickedUp(int goldValue) => ShardPickedUp?.Invoke(goldValue);
         public static void RaiseResonanceActivated() => ResonanceActivated?.Invoke();
         public static void RaiseHeroAbilityUsed(string abilityId) => HeroAbilityUsed?.Invoke(abilityId);
-        public static void RaiseMeleeSwing(Vector3 origin, Vector3 forward) => MeleeSwing?.Invoke(origin, forward);
+        public static void RaiseMeleeSwing(Vector3 contact, Vector3 forward, int stage) => MeleeSwing?.Invoke(contact, forward, stage);
         public static void RaiseSplashEffect(Vector3 position, float radius) => SplashEffect?.Invoke(position, radius);
         public static void RaiseIceEffect(Vector3 position, float radius) => IceEffect?.Invoke(position, radius);
         public static void RaiseHeroDeathEffect(Vector3 position) => HeroDeathEffect?.Invoke(position);

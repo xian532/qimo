@@ -18,6 +18,11 @@ namespace Game.Gameplay
         private int _level = 1;
         private float _attackSpeedMultiplier = 1f;
         private float _attackSpeedBuffRemaining;
+        private const float CounterSeconds = 3f;
+        private EnemyActor _focus;
+        private uint _focusVersion;
+        private float _focusUntil;
+        private Transform _focusArrow;
         private readonly List<EnemyActor> _splashBuffer = new List<EnemyActor>();
         private int _health;
         private int _maxHealth = BaseDurability;
@@ -32,6 +37,11 @@ namespace Game.Gameplay
         public int MaxHealth => _maxHealth;
         public bool IsAlive => _config != null && _health > 0;
         public float AttackSpeedMultiplier => _attackSpeedMultiplier;
+        public float ResonanceRemaining => Mathf.Max(0f, _attackSpeedBuffRemaining);
+        Transform _bolt, _beacon;
+        Vector3 _muzzle, _impact;
+        float _flight;
+        const float FlightTime = .16f;
 
         /// <summary>所属插槽：塔被摧毁时通知插槽清空，允许玩家重建。</summary>
         public BuildSlot OwnerSlot { get; set; }
@@ -40,6 +50,8 @@ namespace Game.Gameplay
         {
             _config = config;
             _level = 1;
+            _focus = null;
+            if (_focusArrow) _focusArrow.gameObject.SetActive(false);
             _cooldown = 0f;
             RefreshDurability();
             TowerRegistry.Register(this);
@@ -75,30 +87,99 @@ namespace Game.Gameplay
         private void Update()
         {
             if (_config == null || Time.timeScale<=0 || !IsAlive) return;
+            if (_flight > 0) AnimateBolt();
 
             if (_attackSpeedBuffRemaining > 0f)
             {
                 _attackSpeedBuffRemaining -= Time.deltaTime;
-                if (_attackSpeedBuffRemaining <= 0f) _attackSpeedMultiplier = 1f;
+                if (_attackSpeedBuffRemaining <= 0f)
+                {
+                    _attackSpeedMultiplier = 1f;
+                    if (_beacon) _beacon.gameObject.SetActive(false);
+                }
+                else if (_beacon)
+                {
+                    _beacon.localRotation = Quaternion.Euler(0, 110f * Time.time, 0);
+                    _beacon.localScale = Vector3.one * (.95f + .05f * Mathf.Cos(Time.time * 8));
+                }
             }
 
+            if (_focusArrow && (_focus || _focusArrow.gameObject.activeSelf)) UpdateFocusArrow();
             _cooldown -= Time.deltaTime * _attackSpeedMultiplier;
             if (_cooldown > 0f) return;
 
-            var target = EnemyRegistry.FindNearest(transform.position, _config.AttackRange);
+            var target = SelectTarget();
             if (target == null) return; // 无目标不空转
 
             _cooldown = _config.GetIntervalAtLevel(_level);
             Fire(target);
         }
 
+        // 反击的集火期独立于水晶的加速计时，不延长射程，也不重置射击冷却。
+        public EnemyActor FocusTarget
+        {
+            get
+            {
+                if (!IsAlive || !_focus || Time.time >= _focusUntil || _focus.SpawnVersion != _focusVersion ||
+                    !_focus.isActiveAndEnabled || _focus.IsDead) return null;
+                float range = _config.AttackRange;
+                return (_focus.transform.position - transform.position).sqrMagnitude <= range * range ? _focus : null;
+            }
+        }
+
+        private EnemyActor SelectTarget()
+        {
+            var priority = FocusTarget;
+            return priority ? priority : EnemyRegistry.FindNearest(transform.position, _config.AttackRange);
+        }
+
+        public void ApplyCounterFocus(EnemyActor victim)
+        {
+            if (!IsAlive) return;
+            ApplyResonanceBuff(CounterSeconds);
+            _focus = victim && victim.isActiveAndEnabled && !victim.IsDead ? victim : null;
+            _focusVersion = _focus ? _focus.SpawnVersion : 0u;
+            _focusUntil = Time.time + CounterSeconds;
+            if (_focus && !_focusArrow)
+            {
+                // 独立于旋转的共鸣环，青色箭头只在塔可射击目标时亮起。
+                _focusArrow = Game.Art.EmberForge.Part(transform, 0, _config.VisualScale.y + .94f, 0,
+                    .21f, .6f, 0, Game.Art.EmberForge.Ice, 4);
+                _focusArrow.name = "Counter focus";
+            }
+            if (_focusArrow) UpdateFocusArrow();
+        }
+
+        private void UpdateFocusArrow()
+        {
+            var target = FocusTarget;
+            bool visible = target != null;
+            if (_focusArrow.gameObject.activeSelf != visible) _focusArrow.gameObject.SetActive(visible);
+            if (!visible)
+            {
+                if (!_focus || Time.time >= _focusUntil || _focus.SpawnVersion != _focusVersion || _focus.IsDead) _focus = null;
+                return;
+            }
+            var direction = target.transform.position - transform.position;
+            direction.y = 0f;
+            if (direction.sqrMagnitude > .0001f) _focusArrow.up = direction;
+        }
+
         private void Fire(EnemyActor target)
         {
-            Vector3 dest=target.transform.position+Vector3.up*(target.Config.VisualScale.y*.58f);
-            var bolt=Game.Art.EmberForge.Part(transform,0,0,0,.09f,.53f,.3f,
-                _config.SplashRadius>0?Game.Art.EmberForge.Fire:_config.SlowPercent>0?Game.Art.EmberForge.Ice:0xFFDC6B,5);
-            Vector3 muzzle=transform.position+Vector3.up*(_config.VisualScale.y+1.18f);
-            StartCoroutine(Flash(bolt,muzzle,dest,_config.SplashRadius>0));
+            // 伤害在发射帧判定，弹道只做表现，不持有可能已回池的目标。
+            if (!_bolt)
+            {
+                _bolt=Game.Art.EmberForge.Part(transform,0,0,0,.09f,.53f,.3f,
+                    _config.SplashRadius>0?Game.Art.EmberForge.Fire:_config.SlowPercent>0?Game.Art.EmberForge.Ice:0xFFDC6B,5);
+                _bolt.name="Tower bolt";
+            }
+            _impact=target.transform.position+Vector3.up*(target.Config.VisualScale.y*.58f);
+            _muzzle=transform.position+Vector3.up*(_config.VisualScale.y+1.18f);
+            _bolt.position=_muzzle;
+            _bolt.up=(_impact-_muzzle).normalized;
+            _bolt.gameObject.SetActive(true);
+            _flight=FlightTime;
             float damage = _config.GetDamageAtLevel(_level);
             int finalDamage = DamageResolver.Resolve(damage, 1f, 0f, 1f, target.Armor);
 
@@ -127,15 +208,21 @@ namespace Game.Gameplay
             }
         }
 
-        /// <summary>升级到下一级。返回升级费用；已满级返回 -1。</summary>
-        private System.Collections.IEnumerator Flash(Transform spark,Vector3 from,Vector3 to,bool arc)
+        private void AnimateBolt()
         {
-            for(float a=0;a<1;a+=Time.deltaTime/.16f){
-                spark.position=Vector3.Lerp(from,to,a)+Vector3.up*(arc?4*a*(1-a):0);
-                spark.up=(to-from).normalized;
-                yield return null;
+            _flight-=Time.deltaTime;
+            if (_flight<=0)
+            {
+                _bolt.gameObject.SetActive(false);
+                return;
             }
-            Destroy(spark.gameObject);
+            float t=1-_flight/FlightTime;
+            _bolt.position=Vector3.Lerp(_muzzle,_impact,t);
+            if (_config.SplashRadius>0)
+            {
+                _bolt.position+=Vector3.up*(4*t*(1-t));
+                _bolt.up=(_impact-_muzzle+Vector3.up*(4-8*t)).normalized;
+            }
         }
 
         public int GetUpgradeCost()
@@ -159,8 +246,20 @@ namespace Game.Gameplay
         /// <summary>共鸣水晶触发：全场塔攻速 +30%，持续 10 秒。</summary>
         public void ApplyResonanceBuff(float duration)
         {
+            if (!IsAlive || duration<=0) return;
             _attackSpeedMultiplier = 1.3f;
             _attackSpeedBuffRemaining = Mathf.Max(_attackSpeedBuffRemaining, duration);
+            if (!_beacon)
+            {
+                _beacon=Game.Art.EmberForge.Root(transform,"Resonance",Vector3.up*(_config.VisualScale.y+.48f));
+                for(int i=0;i<3;i++)
+                {
+                    var point=Quaternion.Euler(0,120*i,0)*Vector3.forward*1.03f;
+                    var shard=Game.Art.EmberForge.Part(_beacon,point.x,0,point.z,.135f,.32f,0,Game.Art.EmberForge.Ice,4);
+                    shard.localRotation=Quaternion.Euler(0,120*i,17);
+                }
+            }
+            _beacon.gameObject.SetActive(true);
         }
     }
 }

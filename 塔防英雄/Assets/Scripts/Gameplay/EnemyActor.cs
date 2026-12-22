@@ -29,24 +29,39 @@ namespace Game.Gameplay
         private float _fleeTimer;
         private bool _escaped;
         private Vector3 _escapeHeading;
+        private Vector3 _impactVelocity;
         private GameObject _visualRoot;
         private string _visualEnemyId;
 
         BossDuel duel;
         public BossDuel Boss => _config && _config.EnemyId=="boss" ? duel : null;
 
+        // 对象池会复用同一引用。集火只属于标记时的这条命。
+        internal uint SpawnVersion { get; private set; }
         public EnemyConfig Config => _config;
         public EnemyState State => _stateMachine.Current;
         public bool IsDead => _stateMachine.Is(EnemyState.Dead);
         public int CurrentHealth => Mathf.CeilToInt(_health);
-        public float Armor => _config != null ? _config.Armor : 0f;
+        Transform frostFracture;
+        public bool FrostFractured => _slowRemaining>0 && _config && _config.EnemyId=="brute";
+        public float Armor => _config != null ? _config.Armor * (FrostFractured ? .5f : 1f) : 0f;
+
+        void ClearSlow()
+        {
+            _slowRemaining=0f;
+            _slowFactor=1f;
+            if (frostFracture) frostFracture.gameObject.SetActive(false);
+        }
         public float HealthRatio => _config != null ? Mathf.Clamp01(_health / _config.MaxHealth) : 0f;
 
         public void Initialize(EnemyConfig config, Vector3[] pathPoints, HeroController hero)
         {
+            SpawnVersion++;
+            ClearSlow();
             _config = config;
             _pathPoints = pathPoints ?? System.Array.Empty<Vector3>();
             _hero = hero;
+            _impactVelocity = Vector3.zero;
             _escaped = false;
             _fleeTimer = 0f;
             _health = config != null ? config.MaxHealth : 1f;
@@ -92,6 +107,7 @@ namespace Game.Gameplay
 
         public override void OnTakeFromPool()
         {
+            _impactVelocity = Vector3.zero;
             // 池取出时强制重置，避免上一条命的残留（血量、路径索引、减速）
             _health = _config != null ? _config.MaxHealth : 1f;
             _pathIndex = 0;
@@ -109,6 +125,9 @@ namespace Game.Gameplay
 
         public override void OnReturnToPool()
         {
+            SpawnVersion++;
+            ClearSlow();
+            _impactVelocity = Vector3.zero;
             duel?.Reset();
             EnemyRegistry.Unregister(this);
         }
@@ -118,6 +137,21 @@ namespace Game.Gameplay
             if (_config == null || IsDead || Time.timeScale<=0) return;
 
             UpdateSlow();
+            if (_impactVelocity.sqrMagnitude > .0001f)
+            {
+                float duration = Mathf.Min(Time.deltaTime, _impactVelocity.magnitude / 24f);
+                var next = Vector3.MoveTowards(_impactVelocity, Vector3.zero, 24f * duration);
+                var at = transform.position + (_impactVelocity + next) * (.5f * duration);
+                if (GameEconomy.Waves)
+                {
+                    float edge = GameEconomy.Waves.Level.GroundSize * .5f - .6f;
+                    at.x = Mathf.Clamp(at.x, -edge, edge);
+                    at.z = Mathf.Clamp(at.z, -edge, edge);
+                }
+                transform.position = at;
+                _impactVelocity = next;
+                return;
+            }
             if (Boss!=null && Boss.Tick(_hero,Time.deltaTime)) return;
             UpdateStateMachine();
 
@@ -319,16 +353,36 @@ namespace Game.Gameplay
             if (_slowRemaining > 0f)
             {
                 _slowRemaining -= Time.deltaTime;
-                if (_slowRemaining <= 0f) _slowFactor = 1f;
+                if (_slowRemaining <= 0f) ClearSlow();
             }
+        }
+
+        // 敌人按路径直接更新 Transform，首领的预警落点不能被石鼓移走。
+        internal void KnockBack(Vector3 velocity)
+        {
+            if (IsDead || Boss != null || !isActiveAndEnabled) return;
+            velocity.y = 0;
+            _impactVelocity = velocity;
         }
 
         public void ApplySlow(float percent, float duration)
         {
+            if (IsDead || !isActiveAndEnabled || duration<=0 || percent<=0) return;
             // 减速不叠加，刷新取最强
             if (percent < 1f - _slowFactor - 0.0001f && _slowRemaining > 0f) return;
             _slowFactor = 1f - Mathf.Clamp(percent, 0f, 0.9f);
             _slowRemaining = Mathf.Max(_slowRemaining, duration);
+            if (!FrostFractured) return;
+            if (!frostFracture)
+            {
+                frostFracture=EmberForge.Root(transform,"Frost fracture",Vector3.zero);
+                for (int i=-1;i<=1;i++)
+                {
+                    var shard=EmberForge.Part(frostFracture,i*.21f,1.74f,0,.105f,i==0?.44f:.30f,0,EmberForge.Ice,5);
+                    shard.localRotation=Quaternion.Euler(0,0,-i*28);
+                }
+            }
+            frostFracture.gameObject.SetActive(true);
         }
 
         public void TakeDamage(int amount, Vector3 sourcePosition)

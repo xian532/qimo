@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Game.Presentation
@@ -25,7 +25,9 @@ namespace Game.Presentation
         bool external, hasAnchor, captured, wantsMouse;
         Vector3 anchor, pivot;
         Transform hero, target;
+        float duelAngle;
         float yaw, pitch, azimuth, elevation, distance, zoom = 5.1f, lockBlend, sideStep;
+        bool hasLockBearing;
         const float PivotHeight = 1.46f;
         const float InitialPitch = 14f;
 
@@ -38,9 +40,18 @@ namespace Game.Presentation
             normalNear = lens.nearClipPlane;
         }
 
+        void OnEnable()
+        {
+            if (!lens) return;
+            lens.eventMask = !external && Mode == CameraMode.ThirdPerson ? 0 : normalMask;
+            SyncMouse();
+        }
+
         void OnDisable()
         {
-            SetInput(false);
+            // 临时禁用只释放实际捕获，控制器仍可在此期间撤销请求。
+            Release();
+            hasLockBearing = false;
             RestoreScenery();
             if (lens) lens.eventMask = normalMask;
         }
@@ -158,7 +169,7 @@ namespace Game.Presentation
             pitch = elevation = InitialPitch;
             pivot = hero.position + Vector3.up * PivotHeight;
             distance = zoom;
-            lockBlend = sideStep = 0;
+            duelAngle = lockBlend = sideStep = 0;
             Compose();
         }
 
@@ -171,6 +182,7 @@ namespace Game.Presentation
         public void SetLock(Transform enemy)
         {
             if (target == enemy) return;
+            hasLockBearing = false;
             target = enemy;
             if (!target)
             {
@@ -183,6 +195,8 @@ namespace Game.Presentation
 
         void LateUpdate()
         {
+            if (external || Mode == CameraMode.Tactical || !hero || Time.timeScale <= 0)
+                hasLockBearing = false;
             if (external) return;
             if (Mode == CameraMode.Tactical) { Tactical(); return; }
             SyncMouse();
@@ -198,6 +212,7 @@ namespace Game.Presentation
             }
 
             bool tracking = target && target.gameObject.activeInHierarchy;
+            float previousYaw = yaw;
             float range = 0f;
             if (tracking)
             {
@@ -207,19 +222,34 @@ namespace Game.Presentation
                 // 近身擦肩时保留方向，避免两者重叠时镜头瞬间翻转。
                 if (range > .55f)
                     yaw = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
-                pitch = Mathf.Lerp(22f, 10f, Mathf.InverseLerp(1f, 10f, range));
+                pitch = Mathf.Lerp(31f, 10f, Mathf.InverseLerp(1f, 10f, range));
             }
             else NudgeLook(look.x, look.y);
 
+            // 同一目标贴身绕行时，按实际方位变化放宽转速。切敌、穿身和瞬移仍限速。
+            float turnLimit = 280f * dt;
+            bool validBearing = tracking && range > .55f;
+            if (validBearing && hasLockBearing && range < 2f)
+            {
+                float step = Mathf.Abs(Mathf.DeltaAngle(previousYaw, yaw));
+                if (step <= 540f * dt)
+                    turnLimit = Mathf.Max(turnLimit, step + 60f * dt);
+            }
+            hasLockBearing = validBearing;
             float follow = 1f - Mathf.Exp(-dt * 12f);
             float turn = tracking ? follow : 1f - Mathf.Exp(-dt * 38f);
             float angle = Mathf.DeltaAngle(azimuth, yaw) * turn;
-            if (tracking) angle = Mathf.Clamp(angle, -280 * dt, 280 * dt);
+            if (tracking) angle = Mathf.Clamp(angle, -turnLimit, turnLimit);
             azimuth = Mathf.Repeat(azimuth + angle, 360);
             elevation = Mathf.Lerp(elevation, pitch, turn);
             lockBlend = Mathf.Lerp(lockBlend, tracking ? 1 : 0, follow);
             // 贴身时移到侧后方，避免英雄和目标在画面中央重叠。
-            float side = tracking ? Mathf.Lerp(2.55f, .85f, Mathf.InverseLerp(1.8f, 7, range)) : 0;
+            float side = tracking ? Mathf.Lerp(3.65f, .85f, Mathf.InverseLerp(1.8f, 7, range)) : 0;
+            // 近战时沿圆弧转到侧面，避免单纯横移把两名角色一起拉远。
+            float close = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(4.7f, 1.65f, range));
+            float arc = tracking ? close * 22f : 0;
+            duelAngle = Mathf.Lerp(duelAngle, arc, follow);
+
             sideStep = Mathf.Lerp(sideStep, side, follow);
             float goal = tracking ? Mathf.Clamp(zoom + .45f + range * .07f, 4.7f, 8.5f) : zoom;
             distance = Mathf.Lerp(distance, goal, follow);
@@ -231,13 +261,15 @@ namespace Game.Presentation
 
         void Compose()
         {
-            var orbit = Quaternion.Euler(elevation, azimuth, 0);
+            var orbit = Quaternion.Euler(elevation, azimuth - duelAngle, 0);
             float shoulder = Mathf.Lerp(.68f, 1.12f, lockBlend) * Mathf.Min(1, lens.aspect / 1.45f);
             var pos = pivot + orbit * new Vector3(shoulder + sideStep, 0, -distance);
             pos.y = Mathf.Max(.45f, pos.y);
             // 视轴略高于英雄，使前方路径及近身目标都留在画面内。
             float lift = Mathf.Lerp(.01f, .067f, Mathf.InverseLerp(3.6f, 5.1f, distance));
             Vector3 aim = pivot + orbit * Vector3.right * shoulder + Vector3.up * (lift * distance);
+
+
             transform.SetPositionAndRotation(pos, Quaternion.LookRotation(aim - pos));
             ClearSight(pos, hero.position + Vector3.up * .98f);
         }

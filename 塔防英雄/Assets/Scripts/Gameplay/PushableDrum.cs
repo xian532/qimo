@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Game.Core;
 using UnityEngine;
 
@@ -17,7 +16,6 @@ namespace Game.Gameplay
         [SerializeField] private float _minImpactSpeed = 1.5f;
 
         private Rigidbody _body;
-        private Vector3 _previousVelocity;
 
         private void Awake()
         {
@@ -28,53 +26,41 @@ namespace Game.Gameplay
             _body.angularDrag = 2f;
             _body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             _body.interpolation = RigidbodyInterpolation.Interpolate;
+            _body.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
         }
 
         public void Initialize()
         {
-            _previousVelocity = _body != null ? _body.velocity : Vector3.zero;
+            _body.velocity = Vector3.zero;
+            _body.angularVelocity = Vector3.zero;
         }
 
-        private void FixedUpdate()
+        private void OnCollisionEnter(Collision collision)
         {
-            if (_body == null) return;
+            if (collision.contactCount == 0 || !collision.collider.TryGetComponent<EnemyActor>(out var enemy) ||
+                !enemy.isActiveAndEnabled || enemy.IsDead) return;
 
-            Vector3 velocity = _body.velocity;
-            float speed = velocity.magnitude;
-
-            if (speed >= _minImpactSpeed && _previousVelocity.magnitude < _minImpactSpeed)
-            {
-                // 速度刚跨过阈值，视为一次撞击
-                ApplyImpactDamage(velocity.normalized);
-            }
-
-            _previousVelocity = velocity;
+            var direction = -collision.GetContact(0).normal;
+            direction.y = 0f;
+            if (direction.sqrMagnitude < .01f) return;
+            direction.Normalize();
+            // 只结算实际接触的水平法向速度，忽略下落和擦边。
+            float speed = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, direction));
+            if (speed < _minImpactSpeed) return;
+            var point = collision.GetContact(0).point;
+            enemy.TakeDamage(Mathf.RoundToInt(_collisionDamage), _body.position);
+            if (enemy && enemy.isActiveAndEnabled && !enemy.IsDead)
+                enemy.KnockBack(direction * _knockbackForce);
+            GameEvents.RaiseSplashEffect(point, .85f);
         }
 
-        private void ApplyImpactDamage(Vector3 direction)
+        public void Push(Vector3 direction, float targetSpeed)
         {
-            var hits = Physics.OverlapSphere(transform.position + direction * 0.6f, 0.9f);
-            foreach (var hit in hits)
-            {
-                var enemy = hit.GetComponent<EnemyActor>();
-                if (enemy == null) continue;
-
-                enemy.TakeDamage(Mathf.RoundToInt(_collisionDamage), transform.position);
-
-                // 击退
-                var enemyBody = hit.GetComponent<Rigidbody>();
-                if (enemyBody != null)
-                {
-                    enemyBody.AddForce(direction * _knockbackForce, ForceMode.Impulse);
-                }
-            }
-        }
-
-        /// <summary>英雄推石鼓：向推动方向施加力。</summary>
-        public void Push(Vector3 direction, float force)
-        {
-            if (_body == null || direction.sqrMagnitude < 0.001f) return;
-            _body.AddForce(direction.normalized * force, ForceMode.Impulse);
+            if (!_body || targetSpeed <= 0f || direction.sqrMagnitude < .001f) return;
+            direction.Normalize();
+            float delta = targetSpeed - Vector3.Dot(_body.velocity, direction);
+            if (delta > 0f)
+                _body.AddForce(direction * Mathf.Min(delta, 56f * Time.fixedDeltaTime), ForceMode.VelocityChange);
         }
     }
 }

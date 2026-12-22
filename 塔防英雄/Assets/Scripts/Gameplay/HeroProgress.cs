@@ -24,12 +24,16 @@ namespace Game.Gameplay
         public static readonly string[] Names={"裂地","霜环","落日","回春"};
         public static readonly KeyCode[] Keys={KeyCode.Q,KeyCode.Z,KeyCode.X,KeyCode.T};
         static readonly int[] Tuition={0,30,50,40};
+        public const int GearCap=3;
+        public static readonly string[] GearNames={"日曜剑","守望甲","破势符"};
+        public static readonly int[] GearSteps={2,20,12};
 
         [System.Serializable]
         sealed class Record
         {
             public int level=1, xp;
             public int[] ranks={1,0,0,0};
+            public int[] gear=new int[GearNames.Length];
             public Medal[] medals;
         }
 
@@ -70,6 +74,8 @@ namespace Game.Gameplay
             data.level=Mathf.Clamp(data.level,1,LevelCap);
             data.xp=Mathf.Max(0,data.xp);
             System.Array.Resize(ref data.ranks,Count);
+            System.Array.Resize(ref data.gear,GearNames.Length);
+            for(int i=0;i<data.gear.Length;i++) data.gear[i]=Mathf.Clamp(data.gear[i],0,GearCap);
             for(int i=0;i<Count;i++) data.ranks[i]=Mathf.Clamp(data.ranks[i],i==0?1:0,MaxRank);
         }
 
@@ -144,6 +150,22 @@ namespace Game.Gameplay
             if(price<=0 || XP<price)return false;
             data.xp-=price;
             data.level++;
+            dirty=true;
+            Save();
+            return true;
+        }
+
+        public int GearRank(int slot) => data.gear[slot];
+        public int GearBonus(int slot) => GearRank(slot)*GearSteps[slot];
+        public int GearCost(int slot) => GearRank(slot)>=GearCap ? -1 : 30*(GearRank(slot)+1);
+
+        public bool Forge(int slot)
+        {
+            if(InTrial || slot<0 || slot>=data.gear.Length)return false;
+            int cost=GearCost(slot);
+            if(cost<=0 || XP<cost)return false;
+            data.xp-=cost;
+            data.gear[slot]++;
             dirty=true;
             Save();
             return true;

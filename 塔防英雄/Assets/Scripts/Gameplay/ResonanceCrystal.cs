@@ -36,7 +36,11 @@ namespace Game.Gameplay
                 return;
             }
 
-            if (_heroTransform == null) return;
+            if (!CanInteract())
+            {
+                UpdateGlow(false);
+                return;
+            }
 
             float sqr = (transform.position - _heroTransform.position).sqrMagnitude;
             bool inRange = sqr <= _triggerRadius * _triggerRadius;
@@ -46,6 +50,13 @@ namespace Game.Gameplay
             {
                 Activate();
             }
+        }
+
+        private bool CanInteract()
+        {
+            var hero = GameEconomy.Hero;
+            return Time.timeScale > 0f && Application.isFocused && hero &&
+                   hero.isActiveAndEnabled && !hero.IsDead && hero.transform == _heroTransform;
         }
 
         private void Activate()

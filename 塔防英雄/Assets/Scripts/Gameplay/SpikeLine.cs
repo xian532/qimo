@@ -17,9 +17,14 @@ namespace Game.Gameplay
         float deploy, warning;
         HeroController hero;
         Transform shield,sword,bootL,bootR,bandL,bandR,mantle;
-        float walk;
+        Transform leftArm,leftForearm,leftCuff,leftHand,rightArm,rightForearm,rightCuff,rightHand;
+        float walk, shieldImpact;
+        TrailRenderer edge;
+        Material goldEdge, iceEdge;
         Vector3 previous;
-        float swing, swingDuration;
+        float swingStart, swingDuration;
+        Vector3 contact;
+        bool seedTrail;
         int strike;
         public void Begin(HeroController owner)
         {
@@ -28,10 +33,28 @@ namespace Game.Gameplay
             var model=hero.transform.Find("warden");
             if(!model)return;
             shield=model.Find("Aegis");
+            leftArm=model.Find("LeftArm");leftForearm=model.Find("LeftForearm");
+            leftCuff=model.Find("LeftCuff");leftHand=model.Find("LeftHand");
+            rightArm=model.Find("RightArm");rightForearm=model.Find("RightForearm");
+            rightCuff=model.Find("RightCuff");rightHand=model.Find("RightHand");
             bootL=model.Find("LeftBoot");bootR=model.Find("RightBoot");
             bandL=model.Find("LeftBand");bandR=model.Find("RightBand");
             mantle=model.Find("Mantle");
             previous=hero.transform.position;
+            if (sword && !edge)
+            {
+                // 拖尾随本关回收，取剑身上的真实位置，兼容模型与程序造型。
+                edge=EmberForge.Root(transform,"Sword edge",Vector3.zero).gameObject.AddComponent<TrailRenderer>();
+                edge.emitting=false;
+                edge.time=.105f;
+                edge.minVertexDistance=.035f;
+                edge.endWidth=0;
+                edge.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+                edge.receiveShadows=false;
+                goldEdge=VisualBuilder.CreateUnlitMaterial(new Color32(255,216,115,255));
+                iceEdge=VisualBuilder.CreateUnlitMaterial(new Color32(99,255,233,255));
+                edge.sharedMaterial=goldEdge;
+            }
         }
         void OnEnable()
         {
@@ -42,15 +65,31 @@ namespace Game.Gameplay
         {
             GameEvents.HeroAbilityUsed-=Resonate;
             GameEvents.MeleeSwing-=Slash;
+            if(edge){edge.emitting=false;edge.Clear();}
+            swingDuration=shieldImpact=0;
+            if(sword)sword.parent.localRotation=Quaternion.identity;
         }
-        void Slash(Vector3 pos, Vector3 dir)
+        void Slash(Vector3 pos, Vector3 dir, int stage)
         {
-            strike=hero.StrikeStage;
-            swing=swingDuration=strike==3?.38f:strike==4?.24f:.28f;
+            if(!hero || hero.IsDead)return;
+            strike=stage;
+            contact=pos;
+            seedTrail=true;
+            if(edge)
+            {
+                edge.emitting=false;
+                edge.Clear();
+                edge.sharedMaterial=strike==4?iceEdge:goldEdge;
+                edge.startWidth=strike==4?.14f:strike==3?.15f:.096f;
+            }
+            swingStart=Time.time;
+            swingDuration=strike==3?.49f:strike==4?.26f:.37f;
         }
         void Resonate(string id)
         {
-            if(!hero || id!="nova" || Time.timeScale<=0)return;
+            if(!hero || Time.timeScale<=0)return;
+            if(id=="parry" || id=="block")shieldImpact=id=="parry"?1f:.48f;
+            if(id!="nova")return;
             foreach(var p in plates)
                 if(Vector3.Distance(hero.transform.position,p.root.position)<=7f) Strike(p,true);
         }
@@ -92,6 +131,56 @@ namespace Game.Gameplay
                 enemy.TakeDamage(nova?38+8*hero.NovaLevel:23,pos);
             }
         }
+        // 在移动、转向和本帧伤害结算之后摆放武器。停锋只影响模型。
+        void LateUpdate()
+        {
+            if(!sword || !hero || Time.timeScale<=0)return;
+            if(hero.Guarding || hero.IsDead)
+            {
+                if(swingDuration>0 && edge){edge.emitting=false;edge.Clear();}
+                swingDuration=0;
+                seedTrail=false;
+            }
+            bool thrust=strike==4, heavy=strike==3, rising=strike==2;
+            float elapsed=Time.time-swingStart;
+            float hold=heavy?.062f:thrust?.048f:.026f;
+            float end=heavy?.215f:thrust?.105f:.158f;
+            float cut=Mathf.SmoothStep(0,1,Mathf.InverseLerp(hold,end,elapsed));
+            float weight=swingDuration<=0?0:1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(end,swingDuration,elapsed));
+            float twist=thrust?-9:heavy?-34:rising?18:-16;
+            sword.parent.localRotation=Quaternion.Euler(
+                weight*(thrust?9:heavy?6:3),weight*twist*cut,0);
+            // 斜劈、反挑、横扫、突刺。以剑刃方向为轴计算拖尾，避免收招时倒放弧线。
+            float yaw=-14+cut*(thrust?0:heavy?-91:rising?78:-57);
+            float pitch=(thrust?81:heavy?84:rising?95:78)+cut*(thrust?0:heavy?3:rising?-51:35);
+            Vector3 grip=new Vector3(.35f+cut*(thrust?0:rising?.44f:-.23f),
+                1.13f+cut*(thrust?0:rising?.25f:heavy?0:-.23f),
+                (thrust?.85f:.72f)-cut*(thrust?.13f:.19f));
+            sword.localPosition=Vector3.Lerp(new Vector3(.64f,.81f,.21f),grip,weight);
+            sword.localRotation=hero.Guarding?Quaternion.Euler(15,0,-48):
+                Quaternion.Slerp(Quaternion.Euler(18,0,-12),Quaternion.Euler(pitch,yaw,0),weight);
+            EmberForge.PoseArm(sword,1,rightArm,rightForearm,rightCuff,rightHand);
+            if(!edge)return;
+            Vector3 tip=sword.TransformPoint(Vector3.up*1.22f);
+            edge.transform.position=tip;
+            if(seedTrail)
+            {
+                // 即时判定没有前摇，补出进入接触点之前的短弧。
+                seedTrail=false;
+                for(int i=6;i>=0;i--)
+                {
+                    float u=i/6f;
+                    Vector3 axis=Quaternion.Euler(pitch+(heavy?0:rising?21:-27)*u,
+                        yaw+(heavy?118:rising?-78:95)*u,0)*Vector3.up;
+                    edge.AddPosition(thrust?Vector3.Lerp(tip,sword.position,u):
+                        sword.parent.TransformPoint(grip+axis*1.22f));
+                }
+                if(thrust && Vector3.Dot(contact-tip,hero.transform.forward)>0)
+                    edge.AddPosition(contact);
+            }
+            edge.emitting=!thrust && weight>0 && elapsed<end;
+        }
+
         void Update()
         {
             if(!hero || Time.timeScale<=0)return;
@@ -111,19 +200,15 @@ namespace Game.Gameplay
                 }
             }
             if(shield){
-                float t=Mathf.Clamp01(Time.deltaTime*24);
+                float t=1f-Mathf.Exp(-30f*Time.deltaTime);
+                shieldImpact=Mathf.Max(0f,shieldImpact-Time.deltaTime*4.8f);
+                float recoil=shieldImpact*Mathf.Sin((1f-shieldImpact)*Mathf.PI*2f);
                 Vector3 goal=hero.Guarding ? new Vector3(-.12f,1.15f,.65f) : new Vector3(-.64f,1.01f,.23f);
+                goal.z-=.17f*recoil;
                 shield.localPosition=Vector3.Lerp(shield.localPosition,goal,t);
-                shield.localRotation=Quaternion.Slerp(shield.localRotation,Quaternion.Euler(90,hero.Guarding?0:-23,0),t);
+                shield.localRotation=Quaternion.Slerp(shield.localRotation,Quaternion.Euler(90-16*recoil,hero.Guarding?0:-23,0),t);
                 shield.localScale=Vector3.Lerp(shield.localScale,Vector3.one*(hero.Guarding?1.65f:1),t);
-            }
-            if(sword){
-                swing=Mathf.Max(0,swing-Time.deltaTime);
-                float phase=swingDuration>0?1-swing/swingDuration:1;
-                float arc=swing>0?Mathf.Sin(phase*Mathf.PI):0;
-                float yaw=strike==2?48:strike==3?Mathf.Lerp(115,-115,phase):strike==4?0:-55;
-                float pitch=strike==3?92:strike==4?68:78;
-                sword.localRotation=hero.Guarding?Quaternion.Euler(15,0,-48):Quaternion.Euler(18+arc*pitch,arc*yaw,-12+(strike==4?28:0)*arc);
+                EmberForge.PoseArm(shield,-1,leftArm,leftForearm,leftCuff,leftHand);
             }
             if(!hero.IsDead && Input.GetKeyDown(KeyCode.R) && Time.time>=deploy)Place();
             foreach(var p in plates){

@@ -75,7 +75,7 @@ namespace Game.Art
             for(int s=-1;s<=1;s+=2)
             {
                 Part(body,s*.22f,.02f,0,.21f,.49f,.81f,Iron,6).name=s<0?"LeftBoot":"RightBoot";
-                Part(body,s*.55f,.69f,0,.19f,.5f,1,coat,6);
+                if (!hero) Part(body,s*.55f,.69f,0,.19f,.5f,1,coat,6);
                 Part(body,s*.56f,1.08f,0,heavy?.44f:.31f,.27f,.65f,trim,6);
                 if(!hero) Part(body,s*.29f,1.73f,0,.15f,boss?.8f:.39f,0,trim,5,-s*35);
                 if(heavy) Part(body,s*.66f,1.29f,0,.19f,.45f,0,Fire,5,-s*18);
@@ -86,16 +86,18 @@ namespace Game.Art
                 Part(body,0,1.41f,0,.408f,.049f,1,Gold);
                 for(int s=-1;s<=1;s+=2){
                     var fin=Part(body,s*.31f,1.61f,.12f,.116f,.45f,0,Gold,4,-s*37);
-                    Part(body,s*.57f,.85f,0,.219f,.09f,1,Gold,6);
                     Part(body,s*.24f,.14f,.07f,.24f,.12f,.96f,Gold,6).name=s<0?"LeftBand":"RightBand";
                     Part(body,s*.27f,1.28f,.32f,.078f,.12f,.8f,Gold,5);
                 }
                 var shield=Root(body,"Aegis",new Vector3(-.64f,1.01f,.23f));
                 shield.localRotation=Quaternion.Euler(90,-23,0);
-                Part(shield,0,0,0,.43f,.11f,1,Gold,6);
-                Part(shield,0,.111f,0,.36f,.054f,1,coat,6);
-                Part(shield,0,.165f,0,.197f,.11f,.48f,Gold,4);
-                Part(shield,0,.275f,0,.1f,.06f,0,Ice,4);
+                if (!AttachGear(shield))
+                {
+                    Part(shield,0,0,0,.43f,.11f,1,Gold,6);
+                    Part(shield,0,.111f,0,.36f,.054f,1,coat,6);
+                    Part(shield,0,.165f,0,.197f,.11f,.48f,Gold,4);
+                    Part(shield,0,.275f,0,.1f,.06f,0,Ice,4);
+                }
                 Part(body,0,1.9f,0,.17f,.47f,0,Fire,5).localRotation=Quaternion.Euler(-48,0,0);
                 var mantle=Part(body,0,.24f,-.49f,.75f,1,.62f,0xBC3024,4);
                 mantle.localScale=new Vector3(.77f,1,.13f);
@@ -103,13 +105,93 @@ namespace Game.Art
                 Part(body,0,.47f,-.593f,.164f,.23f,0,Gold,4);
                 Part(body,0,.69f,-.593f,.164f,.22f,0,Gold,4).localRotation=Quaternion.Euler(180,0,0);
                 var blade=Root(body,"Sunblade",new Vector3(.64f,.81f,.21f));
-                Part(blade,0,0,0,.22f,.09f,1,Gold,6);
-                Part(blade,0,.09f,0,.15f,1.17f,.14f,Ice,4);
-                Part(blade,0,1.26f,0,.045f,.13f,0,Gold,4);
+                if (!AttachGear(blade))
+                {
+                    Part(blade,0,0,0,.22f,.09f,1,Gold,6);
+                    Part(blade,0,.09f,0,.15f,1.17f,.14f,Ice,4);
+                    Part(blade,0,1.26f,0,.045f,.13f,0,Gold,4);
+                }
+                MakeArm(body, shield, -1, coat);
+                MakeArm(body, blade, 1, coat);
                 Part(body,0,.078f,0,.94f,.012f,1,Ice,24);
                 Part(body,0,.096f,0,.86f,.01f,1,Iron,24);
             }
         }
+        static void MakeArm(Transform body, Transform socket, int side, int coat)
+        {
+            var upper = Part(body, side*.55f,.78f,0,.166f,.4f,1,coat,6);
+            var lower = Part(body, side*.58f,.78f,0,.15f,.34f,1.08f,Iron,6);
+            var cuff = Part(body, side*.58f,.8f,0,.178f,.079f,1,Gold,6);
+            var hand = Part(body, 0,0,0,.139f,.17f,1,0x263345,6);
+            var sleeve = side < 0 ? "Left" : "Right";
+            upper.name=sleeve+"Arm";
+            lower.name=sleeve+"Forearm";
+            cuff.name=sleeve+"Cuff";
+            hand.name=sleeve+"Hand";
+            PoseArm(socket,side,upper,lower,cuff,hand);
+        }
+
+        public static void PoseArm(Transform socket,int side,Transform upper,Transform lower,Transform cuff,Transform hand)
+        {
+            if (!socket || !upper || !lower || !cuff || !hand) return;
+            Vector3 shoulder = new Vector3(side*.55f,1.17f,0);
+            Vector3 grip = socket.localPosition - socket.localRotation * Vector3.up * (.09f*socket.localScale.y);
+            Vector3 reach = grip-shoulder;
+            // 肘尖向外后方弯曲，伸到最远时保持护腕与握柄接触。
+            Vector3 bend = Vector3.ProjectOnPlane(new Vector3(side*.7f,-1,-1),reach).normalized;
+            float offset = Mathf.Sqrt(Mathf.Max(0,.39f*.39f-reach.sqrMagnitude*.25f));
+            Vector3 elbow = shoulder+reach*.5f+bend*offset;
+            Align(upper,elbow,shoulder);
+            Align(lower,elbow,grip);
+            cuff.localRotation=lower.localRotation;
+            cuff.localPosition=Vector3.Lerp(elbow,grip,.55f);
+            hand.localRotation=socket.localRotation;
+            hand.localPosition=grip-hand.localRotation*Vector3.up*.085f;
+        }
+
+        static void Align(Transform part,Vector3 start,Vector3 end)
+        {
+            Vector3 axis=end-start;
+            part.localPosition=start;
+            part.localRotation=Quaternion.FromToRotation(Vector3.up,axis);
+            var scale=part.localScale;
+            scale.y=axis.magnitude+.03f;
+            part.localScale=scale;
+        }
+
+        // 两件模型共享色板，但 FBX 的子网格顺序不同。保留原来的动画挂点。
+        static bool AttachGear(Transform socket)
+        {
+            var model = Resources.Load<GameObject>("DawnGuard/" + socket.name);
+            if (!model || !model.TryGetComponent<MeshFilter>(out var filter) || !filter.sharedMesh ||
+                !model.TryGetComponent<MeshRenderer>(out var renderer)) return false;
+            var materials = renderer.sharedMaterials;
+            if (materials.Length != filter.sharedMesh.subMeshCount) return false;
+            for (int i = 0; i < materials.Length; i++)
+            {
+                if (!materials[i]) return false;
+                switch (materials[i].name)
+                {
+                    case "EW_Ink": materials[i] = GearMaterial(0x182441, .23f, .61f); break;
+                    case "EW_Lagoon": materials[i] = GearMaterial(0x166381, .18f, .71f); break;
+                    case "EW_Bronze": materials[i] = GearMaterial(0xA34C2C, .58f, .65f); break;
+                    case "EW_Gold": materials[i] = GearMaterial(0xFFC25C, .58f, .72f); break;
+                    case "EW_Silver": materials[i] = GearMaterial(0xB5E5EC, .64f, .77f); break;
+                    case "EW_Core": materials[i] = GearMaterial(0x49FFE0, .11f, .78f, .75f); break;
+                    default: return false;
+                }
+            }
+            socket.gameObject.AddComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
+            socket.gameObject.AddComponent<MeshRenderer>().sharedMaterials = materials;
+            return true;
+        }
+
+        static Material GearMaterial(int rgb, float metallic, float smoothness, float emission = 0f)
+        {
+            Color color = new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
+            return VisualBuilder.CreateMaterial(color, metallic, smoothness, color * emission);
+        }
+
         public static void Bastion(Transform p,TowerConfig cfg)
         {
             bool core=cfg==null, ice=core||cfg.Kind==TowerConfig.TowerKind.Frost;
@@ -188,6 +270,7 @@ namespace Game.Art
                 float a=i*Mathf.PI/12;
                 Part(gate,1.6f*Mathf.Cos(a),2+1.6f*Mathf.Sin(a),0,.29f,.45f,1,Fire,6);
             }
+            VisualBuilder.BuildGateDetail(gate);
         }
     }
 }

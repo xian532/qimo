@@ -128,6 +128,7 @@ namespace Game.Gameplay
             if (HasTower)
             {
                 // 点到已有塔：进入升级模式
+                GameEconomy.Hero.ConsumeTowerClick();
                 _buildSystem.SelectSlot(this, null);
                 return;
             }
@@ -136,6 +137,7 @@ namespace Game.Gameplay
             var chosen = _buildSystem.ChosenTower;
             if (chosen == null) return;
 
+            GameEconomy.Hero.ConsumeTowerClick();
             _buildSystem.SelectSlot(this, chosen);
             if(!_buildSystem.TryBuild())_buildSystem.ClearSelection();
         }

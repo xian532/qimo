@@ -99,7 +99,7 @@ namespace Game.UI
         {
             if (_levelStars == null || index < 0 || index >= _levelStars.Length) return;
             _levelStars[index].text = stars > 0 ? new string('★', stars) + new string('☆', 3 - stars) : "未通关";
-            _levelStars[index].color = stars > 0 ? new Color32(255,198,103,255) : new Color32(144,170,182,255);
+            _levelStars[index].color = stars > 0 ? new Color32(255,213,139,255) : new Color32(144,170,182,255);
         }
 
         public void SelectLevel(int index, bool notify=true)
@@ -110,9 +110,11 @@ namespace Game.UI
                 for (int i = 0; i < _levelLabels.Length; i++)
                 {
                     if (_levelLabels[i] == null) continue;
-                    _levelButtons[i].image.color = i == _selectedLevel ? new Color32(36,88,96,255) : new Color32(34,48,62,255);
+                    var selected=_levelButtons[i].transform.Find("Selected");
+                    if(selected)selected.gameObject.SetActive(i==_selectedLevel);
+                    _levelButtons[i].image.color = i == _selectedLevel ? new Color32(65,65,76,240) : new Color32(37,37,44,192);
                     _levelLabels[i].color = i == _selectedLevel
-                        ? new Color32(255,215,142,255)
+                        ? new Color32(255,250,239,255)
                         : new Color(0.78f, 0.80f, 0.86f);
                 }
             }

@@ -1,4 +1,4 @@
-﻿using Game.Art;
+using Game.Art;
 using Game.Core;
 using UnityEngine;
 
@@ -11,6 +11,31 @@ namespace Game.Presentation
     // @trace ART-004, AUD-001
     public sealed class EffectSpawner : MonoBehaviour
     {
+        // 一次近战只复用一簇火星，防止多段斩击在人物脚下叠出整圈特效。
+        readonly LineRenderer[] flecks=new LineRenderer[6];
+        Vector3 contact;
+        Quaternion facing;
+        float impactTime, impactDuration;
+        int strike;
+        Material gold, aqua;
+
+        private void Awake()
+        {
+            gold=VisualBuilder.CreateUnlitMaterial(new Color32(255,216,115,255));
+            aqua=VisualBuilder.CreateUnlitMaterial(new Color32(99,255,233,255));
+            for(int i=0;i<flecks.Length;i++)
+            {
+                var line=EmberForge.Root(transform,"Impact",Vector3.zero).gameObject.AddComponent<LineRenderer>();
+                line.enabled=false;
+                line.useWorldSpace=true;
+                line.positionCount=2;
+                line.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+                line.receiveShadows=false;
+                line.endWidth=0;
+                flecks[i]=line;
+            }
+        }
+
         private void OnEnable()
         {
             GameEvents.MeleeSwing += OnMeleeSwing;
@@ -22,14 +47,56 @@ namespace Game.Presentation
         private void OnDisable()
         {
             GameEvents.MeleeSwing -= OnMeleeSwing;
+            impactDuration=0;
+            foreach(var line in flecks) if(line)line.enabled=false;
             GameEvents.SplashEffect -= OnSplashEffect;
             GameEvents.IceEffect -= OnIceEffect;
             GameEvents.HeroDeathEffect -= OnHeroDeathEffect;
         }
 
-        private void OnMeleeSwing(Vector3 origin, Vector3 forward)
+        private void OnMeleeSwing(Vector3 point, Vector3 forward, int stage)
         {
-            SpawnRing(origin + Vector3.up * 0.6f, 1.2f, VisualBuilder.EffectLayer, 0.25f);
+            facing=Quaternion.LookRotation(forward);
+            contact=point;
+            strike=stage;
+            impactTime=Time.time;
+            impactDuration=stage==3?.24f:stage==4?.2f:.15f;
+            for(int i=0;i<flecks.Length;i++)
+                flecks[i].sharedMaterial=stage==4 && i%2==0?aqua:gold;
+        }
+
+        void LateUpdate()
+        {
+            if(impactDuration<=0)return;
+            float t=Mathf.Clamp01((Time.time-impactTime)/impactDuration);
+            if(t>=1)impactDuration=0;
+            float spread=1f-(1f-t)*(1f-t);
+            // 沿观察射线将短促火星移至护甲前方，保留屏幕上的接触点。
+            var rig=CameraRig.Active;
+            Vector3 center=contact;
+            if(rig)
+            {
+                facing=rig.transform.rotation;
+                if(rig.Mode==CameraMode.ThirdPerson)
+                {
+                    Vector3 toCamera=rig.transform.position-contact;
+                    float offset=Mathf.Min(strike==4?2.35f:1.25f,toCamera.magnitude*.5f);
+                    center+=toCamera.normalized*offset;
+                }
+            }
+            for(int i=0;i<flecks.Length;i++)
+            {
+                var line=flecks[i];
+                line.enabled=t<1;
+                if(!line.enabled)continue;
+                float angle=i*(Mathf.PI/3f)+(strike==1?.55f:strike==2?-.72f:0f);
+                Vector3 axis=facing*new Vector3(Mathf.Cos(angle),Mathf.Sin(angle),0);
+                float radius=(strike==4?1.08f:strike==3?.96f:.65f)*(i%3==0?1.16f:.72f);
+                Vector3 tip=center+axis*(.38f+radius*.68f*spread)-Vector3.up*(.23f*t*t);
+                line.startWidth=(strike>=3?.105f:.073f)*(1-t);
+                line.SetPosition(0,tip-axis*(.32f*radius*(1-t)));
+                line.SetPosition(1,tip);
+            }
         }
 
         private void OnSplashEffect(Vector3 position, float radius)

@@ -53,6 +53,10 @@ namespace Game.Boot
         private HudController _hud;
         private SkillBook _book;
         private float _resumeSpeed=1;
+        private float _pauseSpeed=1;
+        private bool _focusPaused;
+        private bool _automated;
+        private int _ignoreLockThrough = -1;
         private Canvas _hudLayer;
         private GraphicRaycaster _hudClicks;
         private IMECompositionMode _previousIME;
@@ -103,10 +107,11 @@ namespace Game.Boot
             EnsureHero();
 
             var args = System.Environment.GetCommandLineArgs();
-            if (System.Array.Exists(args, arg =>
+            _automated = System.Array.Exists(args, arg =>
                 arg.Equals("-ew-autoplay", System.StringComparison.OrdinalIgnoreCase) ||
                 arg.Equals("-ew-movetest", System.StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("-ew-viewtest", System.StringComparison.OrdinalIgnoreCase)))
+                arg.Equals("-ew-viewtest", System.StringComparison.OrdinalIgnoreCase));
+            if (_automated)
                 _campaign = HeroProgress.Simulation();
             LoadLevel(0);
             _book.WarmUp(_hero);
@@ -355,23 +360,61 @@ namespace Game.Boot
 
         private IEnumerator AutoStartBattle()
         {
+#if DEVELOPMENT_BUILD
+            // 采样时保留战斗里程碑，避免高频日志和定期状态快照干扰帧耗时。
+            bool tracing = _campaign.IsTemporary && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-ew-trace") >= 0;
+            if (tracing) Diagnostics.Verbose = false;
+#endif
             yield return new WaitForSeconds(2f);
             if (_startScreen != null) _startScreen.Hide();
             if (_hud != null) _hud.gameObject.SetActive(true);
+#if DEVELOPMENT_BUILD
+            var trace = tracing ? BattleFrameProbe.Begin(120000) : null;
+            System.Action toggle = ToggleBook;
+            float nextBook = Time.time + 6f;
+            int closeFrame = 0;
+#endif
             BeginBattle();
 
-            StartCoroutine(SelfTestDiagnostics());
+            if (Diagnostics.Verbose) StartCoroutine(SelfTestDiagnostics());
 
             // 自动布防 + 自动走位 + 模拟按住鼠标左键普攻：模拟一个称职玩家，用于自动化回归与演示录制
             HeroController.SimulatedAttackHeld = true;
+            // 结算冻结游戏时间，逐帧检查退出条件，自动操作仍按游戏时间执行。
+            float nextAction = Time.time;
             while (_battleStarted && !_battleFinished)
             {
-                AutoBuildOneTower();
-                AutoMoveHero();
-                yield return new WaitForSeconds(0.25f);
+#if DEVELOPMENT_BUILD
+                if (trace && trace.Recording)
+                {
+                    if (_book.Visible && Time.frameCount >= closeFrame)
+                        trace.MeasureToggle(toggle);
+                    else if (!_book.Visible && Time.time >= nextBook && !IsPaused())
+                    {
+                        trace.MeasureToggle(toggle);
+                        closeFrame = Time.frameCount + 5;
+                        nextBook = Time.time + 12f;
+                    }
+                }
+#endif
+                if (Time.timeScale > 0f && Time.time >= nextAction)
+                {
+                    AutoBuildOneTower();
+                    AutoMoveHero();
+                    nextAction = Time.time + 0.25f;
+                }
+                yield return null;
             }
             HeroController.SimulatedAttackHeld = false;
 
+#if DEVELOPMENT_BUILD
+            if (trace)
+            {
+                for (int i = 0; i < 6 && trace.Recording; i++) yield return null;
+                trace.Stop();
+                trace.WriteCsv(Application.consoleLogPath + "." + System.Guid.NewGuid().ToString("N") + ".csv");
+            }
+#endif
             if (_quitOnFinish)
             {
                 Debug.Log("[GameBootstrap] 战斗结束，自检模式自动退出。");
@@ -642,6 +685,7 @@ namespace Game.Boot
             }
 
             if (_book.Visible) CloseBook();
+            _focusPaused = false;
             _levelIndex = Mathf.Clamp(index, 0, _levels.Length - 1);
             var level = _levels[_levelIndex];
             if (level == null) return;
@@ -751,6 +795,12 @@ namespace Game.Boot
                 if(_cutscene!=null && _cutscene.IsPlaying && Input.GetKeyDown(KeyCode.Space)) _cutscene.Skip();
                 return;
             }
+            if (!_automated && !Application.isFocused)
+            {
+                if (!_focusPaused && !IsPaused()) SetBattleFocus(false);
+                return;
+            }
+            if (_focusPaused) SetBattleFocus(true);
             if (_trial && (_hero.IsDead || !_duelist || _duelist.IsDead || !_duelist.gameObject.activeInHierarchy))
             {
                 FinishBattle(!_hero.IsDead);
@@ -792,7 +842,6 @@ namespace Game.Boot
             }
 
             if (_hero.ActionView) UpdateLock();
-            if(!_trial) UpdateHeroInteraction();
             UpdateAnimatorDriver();
         }
 
@@ -809,7 +858,7 @@ namespace Game.Boot
             if (hint)
             {
                 hint.anchorMin = hint.anchorMax = new Vector2(.5f, action ? 1 : 0);
-                hint.anchoredPosition = new Vector2(0, action ? -136 : 197);
+                hint.anchoredPosition = new Vector2(0, action ? -151 : 197);
             }
             bool playing = action && !_book.Visible && !IsPaused() && !_pausePanel.activeSelf;
             if (_cameraRig) _cameraRig.SetInput(playing);
@@ -836,6 +885,9 @@ namespace Game.Boot
             if (current && (_hero.IsDead || current.IsDead || !current.isActiveAndEnabled ||
                 (current.transform.position - _hero.transform.position).sqrMagnitude > 18 * 18))
                 LockOn(null);
+            // Alt+Tab 离开与返回时的 Tab 都不能改变锁敌。
+            if (Time.frameCount <= _ignoreLockThrough || Input.GetKey(KeyCode.LeftAlt) ||
+                Input.GetKey(KeyCode.RightAlt)) return;
             if (!_hero.IsDead && !_trial && Input.GetKeyDown(KeyCode.F))
             {
                 CycleTarget();
@@ -940,7 +992,7 @@ namespace Game.Boot
             if (_battleStarted) return;
             HideVista();
             _hero.enabled = true;
-            if(!_trial)_hud.SetInteractionHint("1 / 2 / 3 选塔，点击金色加号建造    ·    V 英雄视角    ·    K 技能库");
+            if(!_trial)_hud.SetInteractionHint("1 / 2 / 3 选塔，点击金色加号建造    ·    V 英雄视角    ·    K 成长");
             _battleStarted = true;
             _world.Root.gameObject.AddComponent<SpikeLine>().Begin(_hero);
 
@@ -967,6 +1019,7 @@ namespace Game.Boot
                 }
                 else _world.Waves.BeginLevel();
             }
+            if (!Application.isFocused) SetBattleFocus(false);
         }
 
         private void OnBattleStateChanged(BattleState state)
@@ -996,6 +1049,7 @@ namespace Game.Boot
             bool record = !_trial && victory && _hero.Progress.RecordVictory(level.LevelId, _leakedEnemies);
             _hero.enabled = false;
             _battleFinished = true;
+            _focusPaused = false;
             SyncView();
             _world.Waves.StopAllCoroutines();
             _hud.gameObject.SetActive(false);
@@ -1058,6 +1112,28 @@ namespace Game.Boot
         // 暂停
         // ------------------------------------------------------------------
 
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused) _ignoreLockThrough = Time.frameCount + 1;
+            SetBattleFocus(focused);
+        }
+
+        private void SetBattleFocus(bool focused)
+        {
+            if (_automated || !_battleStarted || _battleFinished || !_pausePanel || _book == null) return;
+            if (!focused)
+            {
+                if (_focusPaused || IsPaused() || _pausePanel.activeSelf || _book.Visible) return;
+                SetPaused(true);
+                _focusPaused = true;
+            }
+            else if (_focusPaused)
+            {
+                _focusPaused = false;
+                if (IsPaused() && !_book.Visible) SetPaused(false);
+            }
+        }
+
         private void TogglePause()
         {
             SetPaused(!IsPaused());
@@ -1070,7 +1146,11 @@ namespace Game.Boot
 
         private void SetPaused(bool paused)
         {
-            Time.timeScale = paused ? 0f : 1f;
+            _focusPaused = false;
+            if (paused && Time.timeScale > 0f) _pauseSpeed = Time.timeScale;
+            bool resuming = _pausePanel && _pausePanel.activeSelf;
+            Time.timeScale = paused ? 0f : (resuming ? _pauseSpeed : 1f);
+            if (!paused && _hero) _hero.DiscardHeldButtons();
             if (_pausePanel != null) _pausePanel.SetActive(paused);
             SyncView();
             if(_hud && _battleStarted && !_battleFinished)_hud.gameObject.SetActive(!paused);
@@ -1098,7 +1178,7 @@ namespace Game.Boot
                     // 选塔即进入塔防操作：自动切回 2.5D 固定视角，便于点插槽落塔
                     if (_cameraRig != null) _cameraRig.SetMode(CameraMode.Tactical);
                     SyncView();
-                    if (_hud != null) _hud.SetInteractionHint($"已选择 {cfg.DisplayName}，点击建造位放置，C 取消");
+                    if (_hud != null) _hud.SetInteractionHint(cfg.SlowPercent>0 ? "冰塔减速时，石卫护甲减半    ·    点击建造位放置    ·    C 取消" : $"已选择 {cfg.DisplayName}，点击建造位放置，C 取消");
                     PlaySfx("sfx_ui_click");
                     return;
                 }
@@ -1125,6 +1205,7 @@ namespace Game.Boot
         private void CloseBook()
         {
             _book.Hide();
+            _hero.DiscardHeldButtons();
             _hudLayer.enabled=true;
             Time.timeScale=_resumeSpeed>0 ? _resumeSpeed : 1f;
             SyncBookInput();
@@ -1134,12 +1215,13 @@ namespace Game.Boot
         private void ToggleBook()
         {
             if(!_battleStarted || _battleFinished)return;
-            if(_trial){_hud.SetInteractionHint("试炼使用固定技能，返回战役后可升级");return;}
+            if(_trial){_hud.SetInteractionHint("试炼无装备加成，返回战役后可升级");return;}
             if(_book.Visible) CloseBook();
-            else if(!IsPaused())
+            else if(!IsPaused() && _book.Available)
             {
                 _resumeSpeed=Time.timeScale;
                 _book.Show(_hero);
+                if (!_book.Visible) return;
                 _hudLayer.enabled=false;
                 Time.timeScale=0;
                 SyncBookInput();
@@ -1148,20 +1230,24 @@ namespace Game.Boot
             UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null);
         }
 
-        private void UpdateHeroInteraction()
+        private void FixedUpdate()
         {
-            if (_world == null || _hero == null || _hero.IsDead) return;
+            if (!_battleStarted || _battleFinished || _trial || _world == null ||
+                !_hero || !_hero.isActiveAndEnabled || _hero.IsDead) return;
+            var velocity = _hero.TravelVelocity;
+            if (velocity.sqrMagnitude < .01f) return;
 
             for (int i = 0; i < _world.Drums.Count; i++)
             {
                 var drum = _world.Drums[i];
-                if (drum == null) continue;
+                if (!drum || !drum.isActiveAndEnabled) continue;
 
                 Vector3 toDrum = drum.transform.position - _hero.transform.position;
                 toDrum.y = 0f;
-                if (toDrum.sqrMagnitude > 2.25f) continue;
-
-                drum.Push(toDrum.normalized, 6.5f);
+                if (toDrum.sqrMagnitude > 2.25f || toDrum.sqrMagnitude < .001f) continue;
+                Vector3 direction = toDrum.normalized;
+                float approach = Vector3.Dot(direction, velocity);
+                if (approach > .1f) drum.Push(direction, Mathf.Min(10f, approach * 1.35f));
             }
         }
 
@@ -1181,6 +1267,8 @@ namespace Game.Boot
         private void OnEnable()
         {
             if (_cameraRig) _cameraRig.Framed += DrawLock;
+            if (_battleStarted && !_battleFinished && _book != null && _hudClicks && _hero && _pausePanel)
+                SyncBookInput();
             GameEvents.BattleStateChanged += OnBattleStateChanged;
             GameEvents.ActorSpawned += OnActorSpawned;
             GameEvents.TowerBuilt += OnTowerBuilt;

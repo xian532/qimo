@@ -184,6 +184,114 @@ namespace Game.Art
             EmberForge.Bastion(parent, config);
         }
 
+        // 城门外壳沿用原有六棱塔柱、火冠和内圈焰纹。外层按材质合为一个可复用的网格。
+        static Mesh gateRelief;
+        public static void BuildGateDetail(Transform gate)
+        {
+            if (!gateRelief) gateRelief = MakeGateRelief();
+            var trim = EmberForge.Root(gate, "Dusk arch", Vector3.zero);
+            trim.gameObject.AddComponent<MeshFilter>().sharedMesh = gateRelief;
+            trim.gameObject.AddComponent<MeshRenderer>().sharedMaterials = new[]
+            {
+                CreateMaterial(new Color32(79, 91, 118, 255), .14f, .26f),
+                CreateMaterial(new Color32(235, 160, 75, 255), .46f, .48f),
+                CreateMaterial(new Color32(149, 35, 49, 255), 0f, .16f),
+                CreateMaterial(new Color32(255, 103, 31, 255), .1f, .35f, new Color(1f, .24f, .03f))
+            };
+        }
+
+        static Mesh MakeGateRelief()
+        {
+            const int slate = 0, brass = 1, crimson = 2, ember = 3;
+            var vertices = new List<Vector3>(1600);
+            var indices = new[] { new List<int>(), new List<int>(), new List<int>(), new List<int>() };
+
+            // 每面独立顶点，保留石材的折角。
+            void Face(int material, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+            {
+                int i = vertices.Count;
+                vertices.Add(a); vertices.Add(b); vertices.Add(c); vertices.Add(d);
+                var t = indices[material];
+                t.Add(i); t.Add(i+1); t.Add(i+2);
+                t.Add(i); t.Add(i+2); t.Add(i+3);
+            }
+
+            // 正反两侧共用轮廓，正面顶点按逆时针排列。
+            void Block(int material, float depth, Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+            {
+                Vector3 z = Vector3.forward * depth;
+                Vector3 p = a, q = b, r = c, s = d;
+                Face(material, p+z, q+z, r+z, s+z);
+                Face(material, s-z, r-z, q-z, p-z);
+                Face(material, p-z, q-z, q+z, p+z);
+                Face(material, q-z, r-z, r+z, q+z);
+                Face(material, r-z, s-z, s+z, r+z);
+                Face(material, s-z, p-z, p+z, s+z);
+            }
+
+            void Jewel(int material, float x, float y, float w, float h, float depth)
+            {
+                Block(material, depth, new Vector2(x,y-h), new Vector2(x+w,y),
+                    new Vector2(x,y+h), new Vector2(x-w,y));
+            }
+
+            Vector2 Arc(float radius, float angle) =>
+                new Vector2(radius*Mathf.Cos(angle), 2.225f + radius*Mathf.Sin(angle));
+
+            // 拱券外沿留出灰缝，拱心石下方仍能看见原有的火焰。
+            for (int i = 0; i < 9; i++)
+            {
+                float a = (.04f + i) * Mathf.PI/9, b = (.96f + i) * Mathf.PI/9;
+                float outer = i == 4 ? 2.28f : 2.13f;
+                Block(slate, .34f, Arc(1.76f,a), Arc(outer,a), Arc(outer,b), Arc(1.76f,b));
+                Block(brass, .36f, Arc(outer-.075f,a), Arc(outer,a), Arc(outer,b), Arc(outer-.075f,b));
+            }
+            Jewel(brass, 0f, 4.09f, .34f, .57f, .39f);
+            Jewel(crimson, 0f, 4.09f, .25f, .43f, .41f);
+            Jewel(ember, 0f, 4.09f, .14f, .29f, .43f);
+
+            // 台基、檐口与火冠下的铜箍。轮廓截面始终嵌入原柱，内侧不封面。
+            Vector3 Radial(int k)
+            {
+                float a = (k+.5f)*Mathf.PI/3;
+                return new Vector3(Mathf.Sin(a), 0, Mathf.Cos(a));
+            }
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float x = side*1.65f;
+                void Band(int material, float y, float width, float top, float upperWidth)
+                {
+                    Vector3 lo = new Vector3(x,y,0), hi = new Vector3(x,top,0);
+                    for (int j = 0; j < 6; j++)
+                    {
+                        Vector3 a = Radial(j), b = Radial(j+1);
+                        Face(material, lo+a*width, lo+b*width, hi+b*upperWidth, hi+a*upperWidth);
+                    }
+                }
+                Band(slate, 0f, .8f, .42f, .75f);
+                Band(brass, .42f, .75f, .49f, .75f);
+                Band(slate, .49f, .75f, .75f, .55f);
+                Band(slate, 3.19f, .45f, 3.47f, .73f);
+                Band(brass, 3.47f, .73f, 3.57f, .73f);
+                Band(slate, 3.57f, .73f, 3.73f, .55f);
+
+                Block(crimson, .56f, new Vector2(x,1.04f), new Vector2(x+.31f,1.35f),
+                    new Vector2(x+.31f,2.75f), new Vector2(x,2.75f));
+                Block(crimson, .56f, new Vector2(x-.31f,1.35f), new Vector2(x,1.04f),
+                    new Vector2(x,2.75f), new Vector2(x-.31f,2.75f));
+                Block(brass, .58f, new Vector2(x-.4f,2.69f), new Vector2(x+.4f,2.69f),
+                    new Vector2(x+.4f,2.8f), new Vector2(x-.4f,2.8f));
+                Jewel(brass, x, 1.98f, .2f, .47f, .575f);
+                Jewel(ember, x, 1.98f, .105f, .3f, .595f);
+            }
+            var mesh = new Mesh { name = "Ember Gate relief", subMeshCount = indices.Length };
+            mesh.SetVertices(vertices);
+            for (int m = 0; m < indices.Length; m++) mesh.SetTriangles(indices[m], m, false);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         /// <summary>攻击范围圈。</summary>
         public static void BuildRangeRing(Transform parent, float radius)
         {

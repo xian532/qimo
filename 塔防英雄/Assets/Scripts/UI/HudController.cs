@@ -28,9 +28,13 @@ namespace Game.UI
             public Button Book;
             public Text XP,Guard,Reward,State,TrialStats;
             public Image CastMeter;
+            public Image GoldIcon,CrystalIcon,GateIcon,GuardIcon,ResourceDivider;
+            public Image[] ArtIcons=new Image[HeroProgress.Count];
+            public Text[] ArtKeys=new Text[HeroProgress.Count];
             public Button[] Spells=new Button[HeroProgress.Count];
             public Text[] Captions=new Text[HeroProgress.Count];
             public Image[] Bars=new Image[HeroProgress.Count];
+            public Image[] ChoiceLines=new Image[3];
             public Button BuildArrowButton;
             public Button BuildCannonButton;
             public Button BuildFrostButton;
@@ -103,8 +107,8 @@ namespace Game.UI
         {
             ShowChallenge(null);
             if(GameEconomy.Hero)OnActorDamaged(ActorKind.Hero,GameEconomy.Hero.CurrentHealth,GameEconomy.Hero.MaxHealth);
-            if (_goldText != null) _goldText.text = $"金币 {GameEconomy.Gold}";
-            if (_crystalText != null) _crystalText.text = $"晶石 {GameEconomy.Crystals}";
+            if (_goldText != null) _goldText.text = $"{GameEconomy.Gold}";
+            if (_crystalText != null) _crystalText.text = $"{GameEconomy.Crystals}";
             if (_baseHealthFill != null) _baseHealthFill.fillAmount = GameEconomy.BaseMaxHealth <= 0 ? 0f : 1f;
             if (_baseHealthText != null)
             {
@@ -149,12 +153,12 @@ namespace Game.UI
 
         private void OnGoldChanged(int delta)
         {
-            if (_goldText != null) _goldText.text = $"金币 {GameEconomy.Gold}";
+            if (_goldText != null) _goldText.text = $"{GameEconomy.Gold}";
         }
 
         private void OnCrystalChanged(int delta)
         {
-            if (_crystalText != null) _crystalText.text = $"晶石 {GameEconomy.Crystals}";
+            if (_crystalText != null) _crystalText.text = $"{GameEconomy.Crystals}";
         }
 
         private void OnBaseHealthChanged(int current)
@@ -187,8 +191,8 @@ namespace Game.UI
         EnemyActor seen;
         int lastHp=-1,lastParries=-1,lastCounters=-1;
         static readonly Color Warm = new Color32(255,198,103,255);
-        static readonly Color Flame = new Color32(255,105,67,255);
-        static readonly Color Aqua = new Color32(100,246,227,255);
+        static readonly Color Flame = new Color32(255,98,90,255);
+        static readonly Color Aqua = new Color32(180,212,255,255);
 
         public void ShowChallenge(HeroController player)
         {
@@ -198,16 +202,24 @@ namespace Game.UI
             seen=null;lastCue=null;
             lastHp=lastParries=lastCounters=-1;
             bar.TrialStats.gameObject.SetActive(challenge);
+            bar.ResourceDivider.gameObject.SetActive(!challenge);
+            bar.GoldIcon.gameObject.SetActive(!challenge);
+            bar.CrystalIcon.gameObject.SetActive(!challenge);
+            bar.GateIcon.gameObject.SetActive(!challenge);
+            bar.GuardIcon.gameObject.SetActive(challenge);
+
             _goldText.gameObject.SetActive(!challenge);
             _crystalText.gameObject.SetActive(!challenge);
             if(!bookCaption)bookCaption=bar.Book.GetComponentInChildren<Text>(true);
-            bookCaption.text=challenge?"试炼   Lv.5":"K   技能库";
+            bookCaption.text=challenge?"试炼   Lv.5":"K   成长";
             if(!viewHelp)viewHelp=transform.Find("ActionView/CameraControls")?.GetComponent<Text>();
             if(viewHelp)viewHelp.text=challenge?"滚轮  远近      Esc  暂停或退出":"滚轮  远近      V  俯视建塔      Esc  暂停";
             bar.CastMeter.transform.parent.parent.gameObject.SetActive(false);
-            _waveText.color=_waveProgressFill.color=Warm;
+            _waveText.color=Color.white;
+            _waveProgressFill.color=Aqua;
             _previewText.color=Color.white;
             lastXP=-1;
+            for(int i=0;i<lastSeconds.Length;i++)lastSeconds[i]=-1;
             nextInfo=0;
         }
 
@@ -237,7 +249,8 @@ namespace Game.UI
             {
                 if(lastHp!=-1)
                 {
-                    _waveText.color=_waveProgressFill.color=Warm;
+                    _waveText.color=Color.white;
+                    _waveProgressFill.color=Aqua;
                     _previewText.color=Color.white;
                     OnWaveStarted(0,waves.CurrentWaveIndex);
                     _previewText.text="";
@@ -252,7 +265,7 @@ namespace Game.UI
                 lastHp=enemy.CurrentHealth;
                 seen=enemy;
                 _waveText.text=$"余烬领主   /   {(enemy.HealthRatio<=.5f?"狂怒":"守势")}     {lastHp} / {enemy.Config.MaxHealth}";
-                _waveText.color=enemy.HealthRatio<=.5f?Flame:Warm;
+                _waveText.color=enemy.HealthRatio<=.5f?Flame:Color.white;
                 _waveProgressFill.color=Flame;
                 _waveProgressFill.fillAmount=enemy.HealthRatio;
             }
@@ -261,10 +274,16 @@ namespace Game.UI
             if(boss.Winding)
             {
                 bool danger=boss.Threatens(hero.transform.position);
-                var shade=!danger?Aqua:boss.GoldWindow?Warm:Flame;
+                bool ready=hero.GuardCharge>=1;
+                bool timely=boss.GoldWindow && (hero.PerfectWindow || ready && !hero.Guarding);
+                var shade=!danger?Aqua:timely?Warm:Flame;
                 _previewText.color=bar.CastMeter.color=shade;
                 bar.CastMeter.fillAmount=boss.Progress;
-                string cue=!danger?"已避开":hero.PerfectWindow?"保持举盾":hero.Guarding?"举盾减伤中":boss.GoldWindow && hero.GuardCharge>=1?"现在按右键":"出圈或等金光格挡";
+                string cue=!danger?"已避开":
+                    hero.PerfectWindow && boss.GoldWindow?"保持举盾":
+                    !ready?(hero.Guarding?"举盾减伤中 · 完美格挡恢复中":"格挡恢复中 · 出圈或举盾减伤"):
+                    hero.Guarding?(boss.GoldWindow?"松开并立即按右键":"松开右键 · 等金光再按"):
+                    boss.GoldWindow?"现在按右键":"出圈或等金光格挡";
                 if (lastCue!=cue || lastMove!=boss.Title)
                 {
                     lastMove=boss.Title;lastCue=cue;
@@ -274,8 +293,8 @@ namespace Game.UI
             else
             {
                 lastCue=null;
-                _previewText.color=boss.Exposed?Aqua:Color.white;
-                _previewText.text=boss.Exposed?"破绽    /    趁机进攻":challenge?"首领试炼    /    金光亮起时按右键":"首领波    /    留意地面预警";
+                _previewText.color=hero.CounterReady?Warm:boss.Exposed?Aqua:Color.white;
+                _previewText.text=hero.CounterReady?(hero.Guarding?"松开右键 · 左键反击":"左键反击"):boss.Exposed?"破绽    /    趁机进攻":challenge?"首领试炼    /    金光亮起时按右键":"首领波    /    留意地面预警";
             }
             if(challenge && (lastParries!=hero.Parries || lastCounters!=hero.Counters))
             {
@@ -292,7 +311,8 @@ namespace Game.UI
         private readonly int[] lastSeconds={-1,-1,-1,-1};
         private float nextInfo;
         private SpikeLine traps;
-        private void Update()
+        // 在英雄和首领处理本帧输入及攻击后再读取格挡状态。
+        private void LateUpdate()
         {
             if(Time.timeScale<=0)return;
             if(!status)status=transform.Find("ActionStatus").GetComponent<Text>();
@@ -305,10 +325,10 @@ namespace Game.UI
                 {
                     bool counter=h.CounterReady;
                     _baseHealthFill.fillAmount=counter?h.CounterFraction:h.GuardCharge;
-                    _baseHealthFill.color=counter || h.PerfectWindow ? new Color32(187,108,26,255) : baseColor;
+                    _baseHealthFill.color=counter || h.PerfectWindow ? Warm : baseColor;
                     _baseHealthText.text=counter ? (h.Guarding?"松开右键，再按左键":"左键反击") :
-                        h.PerfectWindow ? "完美格挡判定中" : h.Guarding ? "举盾中  ·  松开可再格挡" :
-                        h.GuardCharge<1 ? "格挡恢复中" : "完美格挡就绪";
+                        h.PerfectWindow ? "完美格挡判定中" : h.GuardCharge<1 ? "格挡恢复中" :
+                        h.Guarding ? "松开后可再次格挡" : "完美格挡就绪";
                 }
                 if(!traps)traps=w.transform.parent.GetComponent<SpikeLine>();
                 if(Time.unscaledTime>=nextInfo)
@@ -326,23 +346,26 @@ namespace Game.UI
                     }
                     else _previewText.text="防线稳固";
                 }
-                status.text=h.IsDead?"灵体移动中    /    无法攻击":$"空格  {h.DashText}     R  {(traps ? traps.Status : "地刺")}     {(challenge?"Esc  暂停":"V  视角")}";
+                status.text=h.IsDead?"灵体移动中    /    无法攻击":$"空格  {h.DashText}     R  {(traps ? traps.Status : "地刺")}{(h.ActionView?"":"     V  视角")}";
                 }
                 UpdateArts(h);
             }
             var build=GameEconomy.Build;
             if(build){
                 var choice=build.ChosenTower;
-                Tint(_buildArrowButton,choice && choice.TowerId=="arrow");
-                Tint(_buildCannonButton,choice && choice.TowerId=="cannon");
-                Tint(_buildFrostButton,choice && choice.TowerId=="frost");
+                Tint(_buildArrowButton,0,choice && choice.TowerId=="arrow");
+                Tint(_buildCannonButton,1,choice && choice.TowerId=="cannon");
+                Tint(_buildFrostButton,2,choice && choice.TowerId=="frost");
                 if(build.SelectedSlot && !build.SelectedSlot.HasTower)GameEconomy.SelectedTowerCost=-1;
             }
             UpdateUpgradeButtons();
         }
 
-        void Tint(Button button,bool selected){
-            button.image.color=selected?new Color32(175,86,32,255):new Color32(31,77,85,255);
+        void Tint(Button button,int index,bool selected){
+            var line=bar.ChoiceLines[index];
+            if(line.enabled==selected)return;
+            line.enabled=selected;
+            button.image.color=selected?Color.Lerp(new Color32(26,26,32,255),line.color,.23f):new Color32(26,26,32,222);
         }
 
         void UpdateArts(HeroController h)
@@ -354,8 +377,8 @@ namespace Game.UI
                 lastLevel=p.Level;
                 bar.XP.text=challenge?"全技能  Lv.2":$"Lv.{p.Level}   {p.XP} 经验";
             }
-            bar.Guard.text=h.CounterReady?(h.Guarding?"松开右键":"左键  反击"):h.Guarding?"举盾中  ·  减伤 80%":"按住右键  格挡";
-            bar.Guard.color=h.Guarding?new Color(1,.79f,.35f):new Color(.45f,.92f,.86f);
+            bar.Guard.text=challenge?"":h.CounterReady?(h.Guarding?"松开右键":"左键  反击"):h.Guarding?"举盾中  ·  减伤 80%":"右键  格挡";
+            bar.Guard.color=h.Guarding?new Color(1,.79f,.35f):new Color(.82f,.86f,.99f);
             bar.State.text=!Application.isFocused?"点击游戏画面恢复键盘操作":
                 h.AtBoundary?"已到地图边缘，请向内移动":
                 h.IsDead?$"灵体   /   WASD 移动     {h.ReviveIn} 秒后复活":
@@ -366,14 +389,20 @@ namespace Game.UI
             {
                 bool locked=p.Rank(i)==0;
                 float cd=h.Cooldown(i);
-                bar.Spells[i].image.color=locked?new Color32(44,54,65,255):new Color32(31,77,85,255);
+                bar.Spells[i].image.color=locked?new Color32(11,17,27,155):new Color32(26,26,32,222);
                 bar.Captions[i].color=locked?new Color(.68f,.72f,.77f):Color.white;
                 int seconds=Mathf.CeilToInt(cd);
-                if(lastSeconds[i]!=seconds)
+                int state=locked?-2:seconds;
+                if(lastSeconds[i]!=state)
                 {
-                    lastSeconds[i]=seconds;
-                    string name=seconds>0?seconds+" 秒":HeroProgress.Names[i];
-                    bar.Captions[i].text=HeroProgress.Keys[i]+"  "+name;
+                    lastSeconds[i]=state;
+                    bar.Captions[i].text=seconds>0?seconds+" 秒":HeroProgress.Names[i];
+                    bar.ArtIcons[i].color=locked?new Color32(135,152,153,255):bar.ArtKeys[i].color;
+                    bar.ArtKeys[i].text=locked?"未学":HeroProgress.Keys[i].ToString();
+                    bar.ArtKeys[i].fontSize=locked?17:23;
+                    bar.Bars[i].enabled=!locked && seconds>0;
+                    if(!locked && seconds>0)bar.ArtIcons[i].color=bar.ArtKeys[i].color*.55f;
+                    bar.Captions[i].fontStyle=seconds>0?FontStyle.Bold:FontStyle.Normal;
                 }
                 bar.Bars[i].fillAmount=locked?0:1-cd/HeroProgress.Stats(h.Config,i,p.Rank(i)).Cooldown;
             }
@@ -383,9 +412,12 @@ namespace Game.UI
         {
             if (_upgradeButtonText != null)
             {
+                bool selected=GameEconomy.SelectedTowerCost>=0;
+                if(_upgradeButton && _upgradeButton.gameObject.activeSelf!=selected)
+                    _upgradeButton.gameObject.SetActive(selected);
                 _upgradeButtonText.text = GameEconomy.SelectedTowerCost >= 0
-                    ? (GameEconomy.SelectedTowerCost == 0 ? "免费升级" : $"升级塔 ({GameEconomy.SelectedTowerCost} 金币)")
-                    : "升级塔";
+                    ? (GameEconomy.SelectedTowerCost == 0 ? "U  升级塔\n免费" : $"U  升级塔\n{GameEconomy.SelectedTowerCost} 金币")
+                    : "U  升级塔";
                 if (_upgradeButton != null)
                 {
                     _upgradeButton.interactable = GameEconomy.SelectedTowerCost >= 0 && GameEconomy.Gold >= GameEconomy.SelectedTowerCost;
