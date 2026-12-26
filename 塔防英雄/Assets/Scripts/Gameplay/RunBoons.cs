@@ -14,6 +14,12 @@ namespace Game.Gameplay
         public bool Pending {get; private set;}
         public int Rank(int id) => ranks[id];
         public int Offer(int slot) => Pending ? offers[slot] : -1;
+        public int SchoolRank(int school)
+        {
+            int total=0;
+            for(int i=0;i<PerSchool;i++)total+=ranks[school*PerSchool+i];
+            return total;
+        }
 
         public void Reset()
         {

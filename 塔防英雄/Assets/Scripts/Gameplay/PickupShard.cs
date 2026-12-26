@@ -21,6 +21,7 @@ namespace Game.Gameplay
         private bool _collected;
 
         public int GoldValue => _goldValue;
+        public bool CanPickUp { get; private set; }
 
         public void Initialize(Transform heroTransform, Vector3 basePosition)
         {
@@ -32,24 +33,30 @@ namespace Game.Gameplay
 
         private void Update()
         {
-            if (_collected) return;
+            CanPickUp = false;
+            if (_collected || Time.timeScale <= 0f) return;
+            // 关卡预加载时英雄尚未出战，浏览主菜单不消耗拾取时间。
+            var hero = GameEconomy.Hero;
+            if (!hero || !hero.isActiveAndEnabled || hero.transform != _heroTransform) return;
 
             _age += Time.deltaTime;
 
             // 磁吸兜底：超时后飞向基地
             if (_age >= _lifetime)
             {
-                MoveTowards(_basePosition, _magnetSpeed);
+                // 到达基地后收起过期晶片，避免在终点两侧来回穿越。仅手动拾取发放金币。
+                if (MoveTowards(_basePosition, _magnetSpeed)) Destroy(gameObject);
                 return;
             }
 
-            if (_heroTransform == null) return;
+            if (hero.IsDead) return;
 
             float sqr = (transform.position - _heroTransform.position).sqrMagnitude;
             if (sqr <= _pickupRadius * _pickupRadius)
             {
                 // 按 E 拾取
-                if (Input.GetKeyDown(KeyCode.E))
+                CanPickUp = Application.isFocused;
+                if (CanPickUp && Input.GetKeyDown(KeyCode.E))
                 {
                     Collect();
                 }
@@ -65,16 +72,17 @@ namespace Game.Gameplay
                 transform.position.z);
         }
 
-        private void MoveTowards(Vector3 target, float speed)
+        private bool MoveTowards(Vector3 target, float speed)
         {
-            Vector3 direction = target - transform.position;
-            direction.y = 0f;
-            if (direction.sqrMagnitude < 0.01f) return;
-            transform.position += direction.normalized * speed * Time.deltaTime;
+            target.y = transform.position.y;
+            transform.position = Vector3.MoveTowards(transform.position, target, speed * Time.deltaTime);
+            return (target - transform.position).sqrMagnitude < .0001f;
         }
 
         private void Collect()
         {
+            if (_collected) return;
+            CanPickUp = false;
             _collected = true;
             GameEvents.RaiseShardPickedUp(_goldValue);
             GameEvents.RaiseGoldChanged(_goldValue);

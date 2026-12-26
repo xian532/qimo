@@ -16,9 +16,12 @@ namespace Game.Gameplay
 
         private Transform _heroTransform;
         private float _cooldownRemaining;
-        private GameObject _glowObject;
+        private bool _lit;
 
         public bool IsReady => _cooldownRemaining <= 0f;
+        public bool InReach { get; private set; }
+        public int CooldownSeconds => Mathf.CeilToInt(_cooldownRemaining);
+        public float BuffDuration => _buffDuration;
         public float CooldownRatio => _cooldown <= 0f ? 0f : Mathf.Clamp01(_cooldownRemaining / _cooldown);
 
         public void Initialize(Transform heroTransform)
@@ -29,27 +32,13 @@ namespace Game.Gameplay
 
         private void Update()
         {
-            if (_cooldownRemaining > 0f)
-            {
-                _cooldownRemaining = Mathf.Max(0f, _cooldownRemaining - Time.deltaTime);
-                UpdateGlow(false);
-                return;
-            }
-
-            if (!CanInteract())
-            {
-                UpdateGlow(false);
-                return;
-            }
-
-            float sqr = (transform.position - _heroTransform.position).sqrMagnitude;
-            bool inRange = sqr <= _triggerRadius * _triggerRadius;
-            UpdateGlow(inRange);
-
-            if (inRange && Input.GetKeyDown(KeyCode.E))
-            {
-                Activate();
-            }
+            // 指引与实际输入共用距离、焦点、死亡和暂停判定。冷却时只显示剩余时间。
+            InReach = CanInteract() &&
+                (transform.position - _heroTransform.position).sqrMagnitude <= _triggerRadius * _triggerRadius;
+            _cooldownRemaining = Mathf.Max(0f, _cooldownRemaining - Time.deltaTime);
+            bool ready = InReach && IsReady && TowerRegistry.All.Count > 0;
+            if (ready && Input.GetKeyDown(KeyCode.E)) Activate();
+            UpdateGlow(ready && IsReady);
         }
 
         private bool CanInteract()
@@ -61,9 +50,9 @@ namespace Game.Gameplay
 
         private void Activate()
         {
-            _cooldownRemaining = _cooldown;
-
             var towers = TowerRegistry.All;
+            if (!IsReady || towers.Count == 0) return;
+            _cooldownRemaining = _cooldown;
             for (int i = 0; i < towers.Count; i++)
             {
                 if (towers[i] != null) towers[i].ApplyResonanceBuff(_buffDuration);
@@ -74,27 +63,9 @@ namespace Game.Gameplay
 
         private void UpdateGlow(bool active)
         {
-            if (_glowObject == null)
-            {
-                _glowObject = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                _glowObject.name = "ResonanceGlow";
-                _glowObject.transform.SetParent(transform, false);
-                _glowObject.transform.localScale = Vector3.one * 1.6f;
-
-                var collider = _glowObject.GetComponent<Collider>();
-                if (collider != null) Destroy(collider);
-
-                var renderer = _glowObject.GetComponent<MeshRenderer>();
-                if (renderer != null)
-                {
-                    renderer.sharedMaterial = VisualBuilder.CreateMaterial(
-                        new Color(VisualBuilder.CrystalTeal.r, VisualBuilder.CrystalTeal.g, VisualBuilder.CrystalTeal.b, 0.35f),
-                        0f, 0.8f);
-                    renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                }
-            }
-
-            _glowObject.SetActive(active);
+            if (_lit == active) return;
+            _lit = active;
+            RelicSculpt.SetResonance(gameObject, active);
         }
     }
 }

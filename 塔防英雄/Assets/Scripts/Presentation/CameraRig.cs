@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Game.Core;
 
 namespace Game.Presentation
 {
@@ -36,7 +37,7 @@ namespace Game.Presentation
             Active = this;
             lens = GetComponent<Camera>();
             normalFov = lens.fieldOfView;
-            normalMask = lens.eventMask;
+            normalMask = lens.eventMask & ~WorldGeometry.ViewMask;
             normalNear = lens.nearClipPlane;
         }
 
@@ -59,6 +60,8 @@ namespace Game.Presentation
         void OnDestroy()
         {
             if (Active == this) Active = null;
+            foreach (var veil in veils.Values) if (veil) Destroy(veil);
+            veils.Clear();
         }
 
         // 焦点丢失时绝不抢回焦点。切回游戏或关闭界面后跳过光标回中产生的增量。
@@ -169,6 +172,7 @@ namespace Game.Presentation
             pitch = elevation = InitialPitch;
             pivot = hero.position + Vector3.up * PivotHeight;
             distance = zoom;
+            clearArm = float.PositiveInfinity;
             duelAngle = lockBlend = sideStep = 0;
             Compose();
         }
@@ -268,98 +272,128 @@ namespace Game.Presentation
             // 视轴略高于英雄，使前方路径及近身目标都留在画面内。
             float lift = Mathf.Lerp(.01f, .067f, Mathf.InverseLerp(3.6f, 5.1f, distance));
             Vector3 aim = pivot + orbit * Vector3.right * shoulder + Vector3.up * (lift * distance);
-
-
+            ResolveCameraCollision(ref pos, ref aim);
             transform.SetPositionAndRotation(pos, Quaternion.LookRotation(aim - pos));
             ClearSight(pos, hero.position + Vector3.up * .98f);
         }
 
-        // 树木和山体是无碰撞体的静态拼合网格。按整棵树/整座塔缓存包围盒，
-        // 只隐藏挡在镜头与英雄或锁定对手之间的组，不改动战斗碰撞、材质或对象的激活状态。
-        sealed class Blocker
+        // 球形投射从英雄真实位置出发。肩位在转角或突进时可能已在墙内。
+        const float LensRadius = .18f;
+        float clearArm;
+
+        static float Clearance(Vector3 origin, Vector3 direction, float length)
         {
-            public Bounds box;
-            public readonly List<Renderer> parts = new List<Renderer>();
-            public bool hidden, moves;
-
-            public void Add(Renderer r)
-            {
-                if (parts.Count == 0) box = r.bounds;
-                else box.Encapsulate(r.bounds);
-                parts.Add(r);
-            }
-
-            public void Hide(bool value)
-            {
-                if (hidden == value) return;
-                hidden = value;
-                foreach (var r in parts) if (r) r.forceRenderingOff = value;
-            }
+            if (Physics.SphereCast(origin, LensRadius, direction, out var hit, length + .025f,
+                WorldGeometry.ViewMask, QueryTriggerInteraction.Collide))
+                return Mathf.Clamp(hit.distance - .025f, 0, length);
+            return length;
         }
-        readonly List<Blocker> scenery = new List<Blocker>();
+
+        void ResolveCameraCollision(ref Vector3 pos, ref Vector3 aim)
+        {
+            var eye = hero.position + Vector3.up * 1.35f;
+            Vector3 offset = pos - eye;
+            float reach = offset.magnitude;
+            if (reach < .01f) return;
+            Vector3 ray = offset / reach;
+            float limit = Clearance(eye, ray, reach);
+            clearArm = Mathf.Min(limit, clearArm + Mathf.Min(Time.unscaledDeltaTime, .05f) * 10f);
+            if (clearArm >= reach) return;
+
+            var forward = Vector3.ProjectOnPlane(aim - pos, Vector3.up).normalized;
+            float tight = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.32f, 4.3f, clearArm));
+            // 贴墙时移到英雄上方。上抬后再验整条视线，避免从宽于塔基的塔檐下穿出。
+            Vector3 arm = ray * (clearArm * (1 - tight * tight)) + Vector3.up * (tight * 3.65f);
+            float safe = Clearance(eye, arm.normalized, arm.magnitude);
+            if (safe < 2.35f)
+            {
+                float above = Clearance(eye, Vector3.up, 3.65f);
+                if (above > safe)
+                {
+                    arm = Vector3.up;
+                    safe = above;
+                    tight = 1;
+                }
+            }
+            pos = eye + arm.normalized * safe;
+            float blend = Mathf.Min(clearArm, safe) / reach * (1 - tight);
+            aim = Vector3.Lerp(eye, aim, blend) + forward * (Mathf.Min(.43f, safe * .125f) * tight);
+        }
+
+        // 树冠和石鼓遮挡时保留半透明轮廓，实体仍可辨认。建筑及其附件始终用原材质。
+        sealed class Occluder
+        {
+            public MeshRenderer mesh;
+            public Material opaque, veil;
+            public Bounds box;
+            public float fade;
+            public bool moves;
+        }
+        readonly List<Occluder> scenery = new List<Occluder>();
+        readonly Dictionary<Material, Material> veils = new Dictionary<Material, Material>();
+        MaterialPropertyBlock tint;
+        static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
 
         public void CacheScenery(Transform world)
         {
             RestoreScenery();
             scenery.Clear();
-            var groups = new Dictionary<Vector2, Blocker>();
-            foreach (var r in world.GetComponentsInChildren<MeshRenderer>())
+            foreach (var mesh in world.GetComponentsInChildren<MeshRenderer>())
             {
-                if (r.bounds.max.y < .38f || r.forceRenderingOff) continue;
-                var t = r.transform;
-                if (t.name != "Facet" || (t.parent != world && t.parent.name != "Hearthwood")) continue;
-                var key = new Vector2(t.position.x, t.position.z);
-                if (!groups.TryGetValue(key, out var group))
+                var t = mesh.transform;
+                bool drum = t.parent == world && t.name == "PushableDrum";
+                if (!drum && ((t.name != "Facet" && !t.name.StartsWith("Pine ", System.StringComparison.Ordinal)) || (t.parent != world && t.parent.name != "Hearthwood"))) continue;
+                var mat = mesh.sharedMaterial;
+                if (!mat || mesh.bounds.max.y < .38f) continue;
+                if (!veils.TryGetValue(mat, out var veil))
                 {
-                    groups.Add(key, group = new Blocker());
-                    scenery.Add(group);
+                    veil = new Material(mat) { name = mat.name + " · sight" };
+                    Game.Art.VisualBuilder.SetTransparent(veil);
+                    veils.Add(mat, veil);
                 }
-                group.Add(r);
+                scenery.Add(new Occluder {mesh = mesh, opaque = mat, veil = veil, box = mesh.bounds, moves = drum});
             }
-            AddStructure(world.Find("Ember Gate"));
-            AddStructure(world.Find("BaseCore"));
-            AddStructure(world.Find("ResonanceCrystal"));
-            var drum = world.Find("PushableDrum");
-            if (drum) AddStructure(drum, true);
-        }
-
-        public void AddStructure(Transform root, bool moves = false)
-        {
-            if (!root) return;
-            var group = new Blocker { moves = moves };
-            foreach (var r in root.GetComponentsInChildren<MeshRenderer>())
-                if (!r.forceRenderingOff) group.Add(r);
-            if (group.parts.Count > 0) scenery.Add(group);
         }
 
         void ClearSight(Vector3 from, Vector3 to)
         {
-            var segment = to - from;
-            float length = segment.magnitude;
-            var ray = new Ray(from, segment);
-            bool locked=target && target.gameObject.activeInHierarchy;
-            Vector3 toward=locked ? target.position+Vector3.up*.83f-from : Vector3.zero;
-            var sight=new Ray(from,toward);
-            float reach=toward.magnitude;
-            for (int i = scenery.Count - 1; i >= 0; --i)
+            Vector3 delta = to - from;
+            float length = delta.magnitude;
+            var ray = new Ray(from, delta);
+            bool locked = target && target.gameObject.activeInHierarchy;
+            Vector3 toward = locked ? target.position + Vector3.up * .83f - from : Vector3.zero;
+            var sight = new Ray(from, toward);
+            float reach = toward.magnitude;
+            float step = Time.unscaledDeltaTime * 9;
+            foreach (var item in scenery)
             {
-                var b = scenery[i];
-                if (!b.parts[0]) { scenery.RemoveAt(i); continue; }
-                var box = b.moves ? b.parts[0].bounds : b.box;
-                box.Expand(b.hidden ? 1.1f : .72f);
-                bool blocked=box.Contains(from) || (box.IntersectRay(ray,out var hit) && hit<length);
-                if(locked && !blocked)
-                {
-                    box.Expand(new Vector3(.72f,.18f,.72f));
-                    blocked=box.IntersectRay(sight,out var distanceToFront) && distanceToFront<reach;
-                }
-                b.Hide(blocked);
+                if (!item.mesh) continue;
+                var box = item.moves ? item.mesh.bounds : item.box;
+                box.Expand(item.fade > 0 ? .48f : .22f);
+                bool blocked = box.Contains(from) || (box.IntersectRay(ray, out float hit) && hit < length);
+                if (locked && !blocked) blocked = box.IntersectRay(sight, out float depth) && depth < reach;
+                float fade = Mathf.MoveTowards(item.fade, blocked ? 1 : 0, step);
+                if (fade == item.fade) continue;
+                if (fade == 0) { Restore(item); continue; }
+                if (item.fade == 0) item.mesh.sharedMaterial = item.veil;
+                item.fade = fade;
+                if (tint == null) tint = new MaterialPropertyBlock();
+                tint.SetColor(BaseColor, new Color(1, 1, 1, 1 - fade * .83f));
+                item.mesh.SetPropertyBlock(tint);
             }
+        }
+
+        static void Restore(Occluder item)
+        {
+            if (!item.mesh || item.fade == 0) return;
+            item.mesh.sharedMaterial = item.opaque;
+            item.mesh.SetPropertyBlock(null);
+            item.fade = 0;
         }
 
         void RestoreScenery()
         {
-            foreach (var b in scenery) b.Hide(false);
+            foreach (var item in scenery) Restore(item);
         }
     }
 }

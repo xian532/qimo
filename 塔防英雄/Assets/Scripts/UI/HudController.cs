@@ -11,8 +11,16 @@ namespace Game.UI
     /// 视图引用由引导层在运行时装配（见 <see cref="HudRefs"/>），不依赖资产手拖。
     /// </summary>
     // @trace UI-002, UI-003
+    [DefaultExecutionOrder(40)] // 在战斗镜头构图后定位目标，先于头顶血条更新。
     public sealed class HudController : MonoBehaviour
     {
+        public sealed class ObjectiveTag
+        {
+            public RectTransform Root;
+            public Text Label;
+            public Image Health;
+        }
+
         /// <summary>HUD 视图引用集合：引导层创建控件后一次性注入。</summary>
         public sealed class HudRefs
         {
@@ -28,6 +36,11 @@ namespace Game.UI
             public Button Book;
             public Text XP,Guard,Reward,State,TrialStats;
             public Image CastMeter;
+            public GameObject MeleePanel;
+            public Text MeleeText;
+            public Image MeleeIcon, MeleeTimer;
+            public readonly Image[] MeleeSteps = new Image[3];
+            public readonly ObjectiveTag[] Objectives = new ObjectiveTag[2];
             public Image GoldIcon,CrystalIcon,GateIcon,GuardIcon,ResourceDivider;
             public Image[] ArtIcons=new Image[HeroProgress.Count];
             public Text[] ArtKeys=new Text[HeroProgress.Count];
@@ -181,6 +194,9 @@ namespace Game.UI
         private void OnWavePreview(string previewText)
         {
             if (_previewText != null) _previewText.text = previewText;
+            var waves=GameEconomy.Waves;
+            if(waves && !string.IsNullOrEmpty(waves.CurrentNotice))
+                SetInteractionHint(waves.CurrentNotice);
         }
 
         string lastMove,lastCue;
@@ -189,6 +205,7 @@ namespace Game.UI
         bool colorCached;
         Text bookCaption,viewHelp;
         EnemyActor seen;
+        internal bool ShowsBoss(EnemyActor enemy) => seen == enemy;
         int lastHp=-1,lastParries=-1,lastCounters=-1;
         static readonly Color Warm = new Color32(255,198,103,255);
         static readonly Color Flame = new Color32(255,98,90,255);
@@ -200,6 +217,8 @@ namespace Game.UI
             if(!colorCached){baseColor=_baseHealthFill.color;colorCached=true;}
             _baseHealthFill.color=baseColor;
             seen=null;lastCue=null;
+            HideSpareObjectives(0);
+            bar.MeleePanel.SetActive(false);
             lastHp=lastParries=lastCounters=-1;
             bar.TrialStats.gameObject.SetActive(challenge);
             bar.ResourceDivider.gameObject.SetActive(!challenge);
@@ -223,22 +242,65 @@ namespace Game.UI
             nextInfo=0;
         }
 
+        Camera objectiveCamera;
+
+        bool ShowObjective(EnemyActor enemy, int index)
+        {
+            if (index >= bar.Objectives.Length) return false;
+            if (!objectiveCamera) objectiveCamera = Camera.main;
+            if (!objectiveCamera) return false;
+            var point = enemy.transform.position + Vector3.up * (enemy.Config.VisualScale.y * .96f);
+            var uv = objectiveCamera.WorldToViewportPoint(point);
+            if (uv.z <= 0 || uv.x < 0 || uv.x > 1 || uv.y < 0 || uv.y > 1) return false;
+
+            var half = ((RectTransform)transform).rect.size * .5f;
+            float ceiling = half.y - 180;
+            var pos = new Vector2(Mathf.Clamp((uv.x * 2 - 1) * half.x, 46 - half.x, half.x - 46),
+                Mathf.Clamp((uv.y * 2 - 1) * half.y + 48, 190 - half.y, ceiling));
+            if (index > 0)
+            {
+                // 从侧面看两枚卵囊可能投影到同一位置，错开标签，保留两个独立的血量读数。
+                var first = bar.Objectives[0].Root.anchoredPosition;
+                if (Mathf.Abs(first.x - pos.x) < 82 && Mathf.Abs(first.y - pos.y) < 58)
+                    pos.y = first.y + (first.y + 58 <= ceiling ? 58 : -58);
+            }
+            var tag = bar.Objectives[index];
+            tag.Label.text = enemy.Config.EnemyId == Data.BossRoster.Egg ? "卵囊" : "祭柱";
+            tag.Health.fillAmount = enemy.HealthRatio;
+            tag.Root.anchoredPosition = pos;
+            if (!tag.Root.gameObject.activeSelf) tag.Root.gameObject.SetActive(true);
+            return true;
+        }
+
+        void HideSpareObjectives(int count)
+        {
+            for (int i = count; i < bar.Objectives.Length; i++)
+            {
+                var tag = bar.Objectives[i].Root.gameObject;
+                if (tag.activeSelf) tag.SetActive(false);
+            }
+        }
+
         EnemyActor FocusBoss(HeroController hero)
         {
             EnemyActor best=null;
+            int tags=0;
             float score=float.MaxValue;
             var list=EnemyRegistry.Active;
             for(int i=0;i<list.Count;i++)
             {
                 var e=list[i];
-                if(!e || e.IsDead || e.Boss==null)continue;
+                if(!e || e.IsDead)continue;
+                if(e.IsObjective && ShowObjective(e,tags))tags++;
+                if(e.Boss==null)continue;
                 float d=Vector3.Distance(e.transform.position,hero.transform.position);
                 if(!challenge && d>12 && e!=hero.LockedTarget)continue;
                 // 双首领时优先显示即将打中玩家的招式。
-                if(e.Boss.Winding && e.Boss.Threatens(hero.transform.position)) d=-100-e.Boss.Progress;
+                if (e.Boss.Casting) d = (e.Boss.Threatens(hero.transform.position) ? -100 : -66) - e.Boss.CastFraction;
                 else if(e==hero.LockedTarget)d-=20;
                 if(d<score){best=e;score=d;}
             }
+            HideSpareObjectives(tags);
             return best;
         }
 
@@ -264,22 +326,29 @@ namespace Game.UI
             {
                 lastHp=enemy.CurrentHealth;
                 seen=enemy;
-                _waveText.text=$"余烬领主   /   {(enemy.HealthRatio<=.5f?"狂怒":"守势")}     {lastHp} / {enemy.Config.MaxHealth}";
-                _waveText.color=enemy.HealthRatio<=.5f?Flame:Color.white;
+                _waveText.text=$"{boss.Name}   /   {boss.PhaseLabel}     {lastHp} / {enemy.Config.MaxHealth}";
+                _waveText.color=boss.Phase>1?Flame:Color.white;
                 _waveProgressFill.color=Flame;
                 _waveProgressFill.fillAmount=enemy.HealthRatio;
             }
             var strip=bar.CastMeter.transform.parent.parent.gameObject;
-            if(strip.activeSelf!=boss.Winding)strip.SetActive(boss.Winding);
-            if(boss.Winding)
+            bool showCast=boss.Casting && !hero.IsDead;
+            if(strip.activeSelf!=showCast)strip.SetActive(showCast);
+            if(hero.IsDead)
+            {
+                lastCue=null;
+                _previewText.color=Color.white;
+                _previewText.text="灵体移动中";
+            }
+            else if(boss.Casting)
             {
                 bool danger=boss.Threatens(hero.transform.position);
                 bool ready=hero.GuardCharge>=1;
                 bool timely=boss.GoldWindow && (hero.PerfectWindow || ready && !hero.Guarding);
-                var shade=!danger?Aqua:timely?Warm:Flame;
+                var shade=boss.Objective!=null?Warm:!danger?Aqua:timely?Warm:Flame;
                 _previewText.color=bar.CastMeter.color=shade;
-                bar.CastMeter.fillAmount=boss.Progress;
-                string cue=!danger?"已避开":
+                bar.CastMeter.fillAmount=boss.CastFraction;
+                string cue=boss.Objective!=null?boss.Objective:!danger?"已避开":!boss.CanParry?boss.AvoidHint:
                     hero.PerfectWindow && boss.GoldWindow?"保持举盾":
                     !ready?(hero.Guarding?"举盾减伤中 · 完美格挡恢复中":"格挡恢复中 · 出圈或举盾减伤"):
                     hero.Guarding?(boss.GoldWindow?"松开并立即按右键":"松开右键 · 等金光再按"):
@@ -294,7 +363,10 @@ namespace Game.UI
             {
                 lastCue=null;
                 _previewText.color=hero.CounterReady?Warm:boss.Exposed?Aqua:Color.white;
-                _previewText.text=hero.CounterReady?(hero.Guarding?"松开右键 · 左键反击":"左键反击"):boss.Exposed?"破绽    /    趁机进攻":challenge?"首领试炼    /    金光亮起时按右键":"首领波    /    留意地面预警";
+                _previewText.text=hero.CounterReady?(hero.Guarding?"松开右键 · 左键反击":"左键反击"):
+                    boss.CoreOpen?"炉心暴露    /    集火伤害 +30%":boss.ClutchBroken?"孵化中断    /    趁机进攻":
+                    boss.RitualBroken?"祭柱破碎    /    趁机进攻":boss.LeapStopped?"飞扑被拦截    /    趁机进攻":
+                    boss.Exposed?"破绽    /    趁机进攻":hero.Webbed?"蛛网减速    /    空格突进脱离":challenge?"首领试炼    /    金光亮起时按右键":"首领波    /    留意地面预警";
             }
             if(challenge && (lastParries!=hero.Parries || lastCounters!=hero.Counters))
             {
@@ -308,6 +380,7 @@ namespace Game.UI
         private float hintUntil;
         private int lastGold=-1;
         private int lastXP=-1,lastLevel=-1;
+        private const int DeadSlot=-3;
         private readonly int[] lastSeconds={-1,-1,-1,-1};
         private float nextInfo;
         private SpikeLine traps;
@@ -323,10 +396,10 @@ namespace Game.UI
                 bool fightingBoss=DrawBoss(h,w);
                 if(challenge)
                 {
-                    bool counter=h.CounterReady;
-                    _baseHealthFill.fillAmount=counter?h.CounterFraction:h.GuardCharge;
-                    _baseHealthFill.color=counter || h.PerfectWindow ? Warm : baseColor;
-                    _baseHealthText.text=counter ? (h.Guarding?"松开右键，再按左键":"左键反击") :
+                    bool counter=!h.IsDead && h.CounterReady;
+                    _baseHealthFill.fillAmount=h.IsDead?0:counter?h.CounterFraction:h.GuardCharge;
+                    _baseHealthFill.color=!h.IsDead && (counter || h.PerfectWindow) ? Warm : baseColor;
+                    _baseHealthText.text=h.IsDead?"阵亡·不可用":counter ? (h.Guarding?"松开右键，再按左键":"左键反击") :
                         h.PerfectWindow ? "完美格挡判定中" : h.GuardCharge<1 ? "格挡恢复中" :
                         h.Guarding ? "松开后可再次格挡" : "完美格挡就绪";
                 }
@@ -368,8 +441,34 @@ namespace Game.UI
             button.image.color=selected?Color.Lerp(new Color32(26,26,32,255),line.color,.23f):new Color32(26,26,32,222);
         }
 
+        void UpdateMelee(HeroController h)
+        {
+            bool counter = h.CounterReady;
+            bool recovering = h.AttackRecovery > 0;
+            bool visible = counter || h.ComboRemaining > 0;
+            if (bar.MeleePanel.activeSelf != visible) bar.MeleePanel.SetActive(visible);
+            if (!visible) return;
+
+            Color color = counter || h.StrikeStage == 4 ? Aqua : Warm;
+            bar.MeleeIcon.color = bar.MeleeText.color = color;
+            bar.MeleeText.text = counter ? (h.Guarding ? "松盾反击" : "反击就绪") :
+                h.StrikeStage == 4 ? "破势反击" : h.StrikeStage == 3 ? "三段横扫" :
+                h.Guarding ? "松盾续击" :
+                h.StrikeStage == 2 ? (recovering ? "二段上挑" : "横扫就绪") :
+                recovering ? "一段斩击" : "二段就绪";
+            bar.MeleeTimer.color = color;
+            bar.MeleeTimer.fillAmount = counter ? h.CounterFraction : recovering ? 1 - h.AttackRecovery :
+                h.ComboRemaining;
+            for (int i=0;i<bar.MeleeSteps.Length;i++)
+            {
+                var step = bar.MeleeSteps[i];
+                step.color = counter || i < h.StrikeStage ? color : new Color32(88,79,70,255);
+            }
+        }
+
         void UpdateArts(HeroController h)
         {
+            UpdateMelee(h);
             var p=h.Progress;
             if(lastXP!=p.XP || lastLevel!=p.Level)
             {
@@ -377,8 +476,9 @@ namespace Game.UI
                 lastLevel=p.Level;
                 bar.XP.text=challenge?"全技能  Lv.2":$"Lv.{p.Level}   {p.XP} 经验";
             }
-            bar.Guard.text=challenge?"":h.CounterReady?(h.Guarding?"松开右键":"左键  反击"):h.Guarding?"举盾中  ·  减伤 80%":"右键  格挡";
-            bar.Guard.color=h.Guarding?new Color(1,.79f,.35f):new Color(.82f,.86f,.99f);
+            bar.Guard.text=challenge?"":h.IsDead?"阵亡·不可用":
+                h.CounterReady?(h.Guarding?"松开右键":"左键  反击"):h.Guarding?"举盾中  ·  减伤 80%":"右键  格挡";
+            bar.Guard.color=h.IsDead?Color.gray:h.Guarding?new Color(1,.79f,.35f):new Color(.82f,.86f,.99f);
             bar.State.text=!Application.isFocused?"点击游戏画面恢复键盘操作":
                 h.AtBoundary?"已到地图边缘，请向内移动":
                 h.IsDead?$"灵体   /   WASD 移动     {h.ReviveIn} 秒后复活":
@@ -387,6 +487,19 @@ namespace Game.UI
             bar.Reward.text=Time.time<p.RewardUntil?$"+ {p.RecentReward} 经验":"";
             for(int i=0;i<HeroProgress.Count;i++)
             {
+                if(h.IsDead)
+                {
+                    if(lastSeconds[i]==DeadSlot) continue;
+                    lastSeconds[i]=DeadSlot;
+                    bar.Spells[i].interactable=false;
+                    bar.ArtKeys[i].text="";
+                    bar.ArtIcons[i].color=bar.Captions[i].color=new Color32(155,155,155,255);
+                    bar.Captions[i].text="禁用";
+                    bar.Captions[i].fontStyle=FontStyle.Normal;
+                    bar.Bars[i].enabled=false;
+                    bar.Bars[i].fillAmount=0;
+                    continue;
+                }
                 bool locked=p.Rank(i)==0;
                 float cd=h.Cooldown(i);
                 bar.Spells[i].image.color=locked?new Color32(11,17,27,155):new Color32(26,26,32,222);
@@ -396,6 +509,7 @@ namespace Game.UI
                 if(lastSeconds[i]!=state)
                 {
                     lastSeconds[i]=state;
+                    bar.Spells[i].interactable=true;
                     bar.Captions[i].text=seconds>0?seconds+" 秒":HeroProgress.Names[i];
                     bar.ArtIcons[i].color=locked?new Color32(135,152,153,255):bar.ArtKeys[i].color;
                     bar.ArtKeys[i].text=locked?"未学":HeroProgress.Keys[i].ToString();

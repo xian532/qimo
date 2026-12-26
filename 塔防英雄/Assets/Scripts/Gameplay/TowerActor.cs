@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Game.Art;
 using Game.Core;
 using Game.Data;
 using UnityEngine;
@@ -33,11 +34,34 @@ namespace Game.Gameplay
 
         public TowerConfig Config => _config;
         public int Level => _level;
+        public int EvolutionSchool => _config.Kind==TowerConfig.TowerKind.Cannon ? 0 :
+            _config.Kind==TowerConfig.TowerKind.Arrow ? 1 : 2;
+        public bool Evolved {get; private set;}
+        public int EvolutionHits {get; private set;}
+        int stormShots;
+        // BuildSlot 在 Initialize 之后才装配造型，首次升级或射击时再取引用。
+        CitadelSculpt sculpt;
+        CitadelSculpt Sculpt => sculpt ? sculpt : (sculpt=GetComponent<CitadelSculpt>());
         public int Health => _health;
         public int MaxHealth => _maxHealth;
         public bool IsAlive => _config != null && _health > 0;
         public float AttackSpeedMultiplier => _attackSpeedMultiplier;
         public float ResonanceRemaining => Mathf.Max(0f, _attackSpeedBuffRemaining);
+        float rallyUntil;
+        Transform rallyMark;
+        public float RallyRemaining=>Mathf.Max(0,rallyUntil-Time.time);
+        internal void Rally()
+        {
+            rallyUntil=Time.time+5;
+            if(!rallyMark)
+            {
+                rallyMark=Game.Art.EmberForge.Root(transform,"Rally",Vector3.up*(_config.VisualScale.y+1.68f));
+                for(int s=-1;s<=1;s+=2)
+                    Game.Art.EmberForge.Part(rallyMark,s*.38f,0,0,.125f,.57f,0,0xFFD57B,4,s*37);
+            }
+            rallyMark.gameObject.SetActive(true);
+            GameEvents.RaiseAccent(BattleAccent.Rally,transform.position,scale:5,anchor:rallyMark);
+        }
         Transform _bolt, _beacon;
         Vector3 _muzzle, _impact;
         float _flight;
@@ -51,6 +75,11 @@ namespace Game.Gameplay
             _config = config;
             _level = 1;
             _focus = null;
+            Evolved=false;
+            stormShots=EvolutionHits=0;
+            if(sculpt) sculpt.SetRank(1,false);
+            rallyUntil=0;
+            if(rallyMark)rallyMark.gameObject.SetActive(false);
             if (_focusArrow) _focusArrow.gameObject.SetActive(false);
             _cooldown = 0f;
             RefreshDurability();
@@ -88,6 +117,11 @@ namespace Game.Gameplay
         {
             if (_config == null || Time.timeScale<=0 || !IsAlive) return;
             if (_flight > 0) AnimateBolt();
+            if(rallyMark && rallyMark.gameObject.activeSelf)
+            {
+                if(RallyRemaining<=0)rallyMark.gameObject.SetActive(false);
+                else rallyMark.localRotation=Quaternion.Euler(0,Time.time*92,0);
+            }
 
             if (_attackSpeedBuffRemaining > 0f)
             {
@@ -143,7 +177,7 @@ namespace Game.Gameplay
             if (_focus && !_focusArrow)
             {
                 // 独立于旋转的共鸣环，青色箭头只在塔可射击目标时亮起。
-                _focusArrow = Game.Art.EmberForge.Part(transform, 0, _config.VisualScale.y + .94f, 0,
+                _focusArrow = Game.Art.EmberForge.Part(transform, 0, _config.VisualScale.y + 2.03f, 0,
                     .21f, .6f, 0, Game.Art.EmberForge.Ice, 4);
                 _focusArrow.name = "Counter focus";
             }
@@ -175,35 +209,74 @@ namespace Game.Gameplay
                 _bolt.name="Tower bolt";
             }
             _impact=target.transform.position+Vector3.up*(target.Config.VisualScale.y*.58f);
-            _muzzle=transform.position+Vector3.up*(_config.VisualScale.y+1.18f);
+            var model=Sculpt;
+            _muzzle=model ? model.Shoot(_impact) : transform.position+Vector3.up*(_config.VisualScale.y+1.18f);
+            if(_config.Kind==TowerConfig.TowerKind.Cannon)GameEvents.RaiseCombatCue("cannon",_muzzle);
             _bolt.position=_muzzle;
             _bolt.up=(_impact-_muzzle).normalized;
             _bolt.gameObject.SetActive(true);
             _flight=FlightTime;
+            var shot=_config.SplashRadius>0 ? (Evolved ? BattleAccent.MoltenShell : BattleAccent.Shell)
+                : _config.SlowPercent>0 ? (Evolved ? BattleAccent.FrostField : BattleAccent.IceBolt)
+                : Evolved && stormShots==2 ? BattleAccent.StormArrow : BattleAccent.Arrow;
+            GameEvents.RaiseAccent(shot,_muzzle,_impact,FlightTime);
             float damage = _config.GetDamageAtLevel(_level);
+            var hero=GameEconomy.Hero;
+            var combat=hero ? hero.Combat : null;
+            if(combat!=null)damage+=combat.TowerBonus(this,hero);
+            if(_config.Kind==TowerConfig.TowerKind.Cannon && hero && hero.Boons.Rank(3)>0)
+                GameEvents.RaiseAccent(BattleAccent.Powder,_muzzle,_impact,hero.Boons.Rank(3));
             int finalDamage = DamageResolver.Resolve(damage, 1f, 0f, 1f, target.Armor);
 
             if (_config.SplashRadius > 0f)
             {
-                GameEvents.RaiseSplashEffect(target.transform.position, _config.SplashRadius);
-                EnemyRegistry.FindWithin(target.transform.position, _config.SplashRadius, _splashBuffer);
+                var center=target.transform.position;
+                float radius=_config.SplashRadius;
+                if(Evolved)
+                {
+                    radius+=.75f;
+                    EvolutionHits++;
+                }
+                GameEvents.RaiseSplashEffect(center,radius);
+                GameEvents.RaiseCombatCue("blast",center);
+                EnemyRegistry.FindWithin(center,radius,_splashBuffer);
                 foreach (var enemy in _splashBuffer)
                 {
-                    float distance = Vector3.Distance(enemy.transform.position, target.transform.position);
+                    if(!enemy || enemy.IsDead)continue;
+                    float distance = Vector3.Distance(enemy.transform.position,center);
                     int splashDamage = DamageResolver.ResolveSplash(
-                        damage, 1f, 0f, 1f, enemy.Armor, distance, _config.SplashRadius, _config.SplashFallbackRatio);
+                        damage, 1f, 0f, 1f, enemy.Armor, distance, radius, _config.SplashFallbackRatio);
+                    if(_config.Kind==TowerConfig.TowerKind.Cannon && combat!=null)splashDamage+=combat.OnShell(enemy);
                     enemy.TakeDamage(splashDamage, transform.position);
                 }
             }
             else
             {
-                
+                var center=target.transform.position;
                 target.TakeDamage(finalDamage, transform.position);
+                if(_config.Kind==TowerConfig.TowerKind.Arrow)
+                {
+                    combat?.Chain(target,5);
+                    if(Evolved && ++stormShots>=3)
+                    {
+                        stormShots=0;
+                        if(combat!=null && combat.StormArrow(target))EvolutionHits++;
+                    }
+                }
+                if(Evolved && _config.Kind==TowerConfig.TowerKind.Frost)
+                {
+                    // 主目标即使阵亡，霜场仍留在命中位置。减速沿用防御破碎和取强规则。
+                    EvolutionHits++;
+                    GameEvents.RaiseIceEffect(center,3f/.35f);
+                    EnemyRegistry.FindWithin(center,3f,_splashBuffer);
+                    foreach(var enemy in _splashBuffer)enemy.ApplySlow(.4f,1.5f);
+                    return;
+                }
             }
 
             if (_config.SlowPercent > 0f)
             {
-                GameEvents.RaiseIceEffect(target.transform.position, _config.AttackRange);
+                GameEvents.RaiseIceEffect(target.transform.position, 2f);
                 target.ApplySlow(_config.SlowPercent, _config.SlowDuration);
             }
         }
@@ -238,9 +311,20 @@ namespace Game.Gameplay
         {
             if (!CanUpgrade()) return;
             _level++;
-            Game.Art.EmberForge.Part(transform,0,.32f+(_level-2)*.21f,0,.81f,.09f,1,Game.Art.EmberForge.Gold);
             RefreshDurability();
+            RefreshEvolution();
+            if(!Evolved && Sculpt) sculpt.SetRank(_level,false);
             GameEvents.RaiseTowerUpgraded(_config.TowerId);
+        }
+
+        // 满级和选卡两条路径都检查，重复调用不改变第三箭计数。
+        public void RefreshEvolution()
+        {
+            if(Evolved || !IsAlive || _level<3)return;
+            var hero=GameEconomy.Hero;
+            if(!hero || hero.Progress.InTrial || hero.Boons.SchoolRank(EvolutionSchool)<2)return;
+            Evolved=true;
+            if(Sculpt) sculpt.SetRank(_level,true);
         }
 
         /// <summary>共鸣水晶触发：全场塔攻速 +30%，持续 10 秒。</summary>

@@ -71,6 +71,7 @@ namespace Game.Gameplay
 
             // 程序化几何体：底座 + 主体 + 炮口
             VisualBuilder.BuildTowerVisual(go.transform, config);
+            BuildingCollider.AttachTower(go.transform, config.VisualScale.y);
 
             Tower = actor;
             var picker=go.AddComponent<BoxCollider>();

@@ -21,6 +21,7 @@ namespace Game.Presentation
 
         private void Awake()
         {
+            gameObject.AddComponent<BattleLight>();
             gold=VisualBuilder.CreateUnlitMaterial(new Color32(255,216,115,255));
             aqua=VisualBuilder.CreateUnlitMaterial(new Color32(99,255,233,255));
             for(int i=0;i<flecks.Length;i++)
@@ -92,8 +93,8 @@ namespace Game.Presentation
                 float angle=i*(Mathf.PI/3f)+(strike==1?.55f:strike==2?-.72f:0f);
                 Vector3 axis=facing*new Vector3(Mathf.Cos(angle),Mathf.Sin(angle),0);
                 float radius=(strike==4?1.08f:strike==3?.96f:.65f)*(i%3==0?1.16f:.72f);
-                Vector3 tip=center+axis*(.38f+radius*.68f*spread)-Vector3.up*(.23f*t*t);
-                line.startWidth=(strike>=3?.105f:.073f)*(1-t);
+                Vector3 tip=center+axis*(.30f+radius*.72f*spread)-Vector3.up*(.23f*t*t);
+                line.startWidth=(strike>=3?.070f:.051f)*(1-t);
                 line.SetPosition(0,tip-axis*(.32f*radius*(1-t)));
                 line.SetPosition(1,tip);
             }

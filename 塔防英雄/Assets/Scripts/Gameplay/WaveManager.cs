@@ -10,7 +10,7 @@ namespace Game.Gameplay
     /// 波次调度器：按关卡配置的波次表生成敌人，管理预告与结算。
     /// </summary>
     // @trace MECH-017, LEV-001, LEV-002, LEV-003
-    public sealed class WaveManager : MonoBehaviour
+    public sealed partial class WaveManager : MonoBehaviour
     {
         [SerializeField] private LevelConfig _level;
         [SerializeField] private SimpleObjectPool _enemyPool;
@@ -29,6 +29,29 @@ namespace Game.Gameplay
         public bool WaveActive => _waveActive;
         public int AliveEnemyCount => _aliveEnemies;
         public int PendingEnemyCount { get; private set; }
+        // 在开战时决定两场不同的奇遇，查看预告或从暂停返回都不会重新抽取。
+        enum Encounter { None, Supplies, Tailwind, Frost }
+        Encounter first,second;
+        static bool EliteWave(int index)=>index==3 || index==5;
+        Encounter EventAt(int index)=>index==2?first:index==4?second:Encounter.None;
+        public string NextWaveNotice=>Notice(_currentWaveIndex+1);
+        public string CurrentNotice=>Notice(_currentWaveIndex);
+        string Notice(int index)
+        {
+            if (_level && index >= 0 && index < WaveCount && _level.Waves[index].IsBoss)
+            {
+                var form = BossRoster.ForLevel(_level.LevelId);
+                return BossRoster.Name(form) + "    ·    " + BossRoster.Brief(form) + (EliteWave(index) ? "    /    金冠先锋同行" : "");
+            }
+            if(EliteWave(index))return "金冠先锋    ·    精英生命翻倍，攻击 +50%，击败额外获得 30 金币";
+            switch(EventAt(index))
+            {
+                case Encounter.Supplies:return "奇遇   军需车    ·    布防开始时获得 50 金币";
+                case Encounter.Tailwind:return "奇遇   战歌    ·    开波时在场的塔攻速 +30%，持续 12 秒";
+                case Encounter.Frost:return "奇遇   霜风    ·    前 6 名敌人入场时减速 45%，持续 4 秒";
+                default:return "";
+            }
+        }
 
         public void Initialize(LevelConfig level, SimpleObjectPool enemyPool, HeroController hero,
             Dictionary<string, EnemyConfig> enemyConfigs)
@@ -67,6 +90,9 @@ namespace Game.Gameplay
         {
             Debug.Log($"[WaveManager] BeginLevel：实例 {GetInstanceID()}，波次数 {(_level != null ? _level.WaveCount : 0)}。");
             _currentWaveIndex = -1;
+            var random=new System.Random(System.Guid.NewGuid().GetHashCode());
+            first=(Encounter)random.Next(1,4);
+            second=(Encounter)(1+((int)first+random.Next(2))%3);
             StartCoroutine(RunLevel());
         }
 
@@ -79,12 +105,18 @@ namespace Game.Gameplay
             {
                 _currentWaveIndex = i;
 
-                // 波次预告：提前 3 秒显示成分
+                // 整备期到账，玩家可以在提前开波前使用补给。
+                var encounter=EventAt(i);
+                if(encounter==Encounter.Supplies)GameEvents.RaiseGoldChanged(50);
+                if(encounter!=Encounter.None)Debug.Log($"[Encounter] 第 {i+1} 波  {encounter}");
                 GameEvents.RaiseWavePreview(BuildPreviewText(i));
                 GameEvents.RaiseBattleStateChanged(BattleState.WavePreview);
                 Preparation=Mathf.Max(i==0?15f:7f,_level.WavePreviewSeconds);
                 while(Preparation>0){yield return null;Preparation=Mathf.Max(0,Preparation-Time.deltaTime);}
 
+                if(encounter==Encounter.Tailwind)
+                    foreach(var tower in TowerRegistry.All)
+                        if(tower && tower.IsAlive)tower.ApplyResonanceBuff(12f);
                 GameEvents.RaiseWaveStarted(0, i);
                 GameEvents.RaiseBattleStateChanged(BattleState.Fighting);
                 Debug.Log($"[WaveManager] 第 {i + 1}/{waveCount} 波开始：{BuildPreviewText(i)}");
@@ -95,7 +127,8 @@ namespace Game.Gameplay
 
                 // 等待本波全部敌人清空
                 int waitFrames = 0;
-                while (_aliveEnemies > 0)
+                // 玩家已暂停或打开成长页时，先保留结算，避免覆盖当前界面。
+                while (_aliveEnemies > 0 || Time.timeScale<=0f)
                 {
                     waitFrames++;
                     if (waitFrames % 120 == 0)
@@ -113,7 +146,7 @@ namespace Game.Gameplay
                 // 波次结算奖励：30 + 10 × 波序号
                 GameEvents.RaiseGoldChanged(30 + 10 * (i + 1));
 
-                // 喘息窗：5 秒供玩家建造升级
+                // 选完强化再进入下一波准备，最后一波直接结算。
                 yield return new WaitForSeconds(1.2f);
             }
 
@@ -133,6 +166,8 @@ namespace Game.Gameplay
                 if (group.Count > 0 && _enemyConfigs.ContainsKey(group.EnemyId))
                     PendingEnemyCount += group.Count;
 
+            bool elitePending=EliteWave(waveIndex);
+            int slowed=EventAt(waveIndex)==Encounter.Frost ? 6 : 0;
             foreach (var comp in wave.Composition)
             {
                 if (!_enemyConfigs.TryGetValue(comp.EnemyId, out var config)) continue;
@@ -144,7 +179,19 @@ namespace Game.Gameplay
                         yield return new WaitForSeconds(comp.FirstDelay);
                     }
 
-                    SpawnEnemy(config);
+                    bool elite=elitePending && config.EnemyId!="boss";
+                    var enemy=SpawnEnemy(config,elite);
+                    if(elite)
+                    {
+                        elitePending=false;
+                        Debug.Log($"[Elite] 第 {waveIndex+1} 波  {config.DisplayName} 生命 {enemy.MaxHealth}");
+                    }
+                    if(slowed>0)
+                    {
+                        slowed--;
+                        enemy.ApplySlow(.45f,4f);
+                        GameEvents.RaiseIceEffect(enemy.transform.position,1.2f);
+                    }
                     _aliveEnemies++;
 
                     // 只在后面还有敌人时等待，保留编队之间的间隔。
@@ -160,7 +207,7 @@ namespace Game.Gameplay
         public EnemyActor BeginTrial(Vector3 at)
         {
             if(!_enemyConfigs.TryGetValue("boss",out var config))return null;
-            var boss=SpawnEnemy(config);
+            var boss=SpawnFromPool(config, false, BossForm.Lord);
             boss.transform.position=at;
             boss.transform.LookAt(_hero.transform.position);
             boss.Boss.Trial=true;
@@ -170,9 +217,15 @@ namespace Game.Gameplay
             return boss;
         }
 
-        private EnemyActor SpawnEnemy(EnemyConfig config)
+        private EnemyActor SpawnEnemy(EnemyConfig config,bool elite=false)
         {
-            Vector3 spawn = _level.GetSpawnPoint();
+            var form = config.EnemyId == "boss" ? BossRoster.ForLevel(_level.LevelId) : BossForm.Lord;
+            return SpawnFromPool(config, elite, form);
+        }
+
+        private EnemyActor SpawnFromPool(EnemyConfig config, bool elite, BossForm form, Vector3? at = null, EnemyActor owner = null)
+        {
+            Vector3 spawn = at ?? _level.GetSpawnPoint();
             EnemyActor enemy = null;
 
             if (_enemyPool != null)
@@ -187,7 +240,7 @@ namespace Game.Gameplay
                 enemy = go.AddComponent<EnemyActor>();
             }
 
-            enemy.Initialize(config, _level.PathPoints, _hero);
+            enemy.Initialize(config, _level.PathPoints, _hero, elite, form, owner);
 
             return enemy;
         }
@@ -211,23 +264,26 @@ namespace Game.Gameplay
                 foreach (var comp in wave.Composition)
                 {
                     if (!_enemyConfigs.TryGetValue(comp.EnemyId, out var config)) continue;
-                    parts.Add($"{config.DisplayName} × {comp.Count}");
+                    string name = config.EnemyId == "boss" ? BossRoster.Name(BossRoster.ForLevel(_level.LevelId)) : config.DisplayName;
+                    parts.Add($"{name} × {comp.Count}");
                 }
             }
 
-            string label = wave.IsBoss ? "【首领波】" : (wave.IsBreather ? "【喘息波】" : string.Empty);
+            string label = wave.IsBoss ? "首领与精英  " : EliteWave(waveIndex)?"金冠先锋  ":wave.IsBreather?"补给波  ":"";
             return $"{label}下一波 {waveIndex + 1}/{WaveCount}：{string.Join("、", parts)}";
         }
 
         private void OnEnable()
         {
             GameEvents.EnemyKilled += OnEnemyKilled;
+            GameEvents.SummonRemoved += OnEnemyKilled;
             GameEvents.EnemyLeaked += OnEnemyLeaked;
         }
 
         private void OnDisable()
         {
             GameEvents.EnemyKilled -= OnEnemyKilled;
+            GameEvents.SummonRemoved -= OnEnemyKilled;
             GameEvents.EnemyLeaked -= OnEnemyLeaked;
         }
 

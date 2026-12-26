@@ -21,7 +21,7 @@ namespace Game.UI
             public Text StarText;
             public Button RestartButton;
             public Button MenuButton, NextButton;
-            public Text Chapter, NextLabel, Detail;
+            public Text Chapter, NextLabel, Detail, Boons;
         }
 
         [SerializeField] private Text _resultText;
@@ -90,7 +90,7 @@ namespace Game.UI
             view.Values[index].text=value;
         }
         public void Show(bool victory, int killed, int leaked, float elapsedSeconds, string chapter,
-                         string next, bool record, int experience, int built, int upgraded)
+                         string next, bool record, int experience, int built, int upgraded, string boons)
         {
             Layout(victory && !string.IsNullOrEmpty(next),victory,false);
             view.Chapter.text = chapter + "    /    防线战报";
@@ -108,6 +108,7 @@ namespace Game.UI
             string hint = !victory ? "调整布防后再战，已获得的经验会保留" :
                 stars == 3 ? "全程零漏怪" : stars == 2 ? "零漏怪可获三星" : "漏怪不超过 3 名可获二星";
             view.Detail.text = (record ? "最佳战绩刷新    /    " : "") + hint;
+            view.Boons.text = string.IsNullOrEmpty(boons) ? "" : "本关强化     " + boons;
             view.NextLabel.text = "前往  " + next;
         }
 
@@ -122,6 +123,7 @@ namespace Game.UI
             Stat(2,"完美格挡",hero.Parries.ToString());
             Stat(3,"反击",hero.Counters.ToString());
             view.Detail.text = "练习成绩不计入战役";
+            view.Boons.text = "";
         }
 
         public void Hide()

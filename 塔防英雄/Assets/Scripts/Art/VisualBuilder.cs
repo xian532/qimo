@@ -173,9 +173,9 @@ namespace Game.Art
         }
 
         /// <summary>敌人：按类型生成不同剪影，保证 25% 缩略图下仍可分辨。</summary>
-        public static void BuildEnemyVisual(Transform parent, EnemyConfig config)
+        public static void BuildEnemyVisual(Transform parent, EnemyConfig config, BossForm form = BossForm.Lord)
         {
-            EmberForge.Knight(parent, config != null ? config.VisualScale : Vector3.one, config != null ? config.EnemyId : "grunt");
+            EnemySculpt.Build(parent, config != null ? config.VisualScale : Vector3.one, config != null ? config.EnemyId : "grunt", form);
         }
 
         /// <summary>塔：底座 + 塔身 + 炮口，按塔种区分颜色与体量。</summary>
@@ -340,7 +340,7 @@ namespace Game.Art
             }
         }
 
-        private static void SetTransparent(Material material)
+        public static void SetTransparent(Material material)
         {
             if (material.HasProperty("_Surface"))
             {

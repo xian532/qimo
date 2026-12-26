@@ -10,6 +10,7 @@ namespace Game.UI
     // @trace UI-001, UI-003
     public sealed class StartScreen : MonoBehaviour
     {
+        const string TutorialSeenKey = "EmberWatch.Tutorial.Seen.v1";
         /// <summary>开始界面视图引用集合。</summary>
         public sealed class StartScreenRefs
         {
@@ -17,6 +18,13 @@ namespace Game.UI
             public Button HelpButton;
             public GameObject HelpPanel;
             public Button HelpCloseButton;
+            public Button SettingsButton;
+            public GameObject SettingsPanel;
+            public Button SettingsCloseButton;
+            public Button SaveButton;
+            public GameObject SavePanel;
+            public Button SaveCloseButton;
+            public SaveSlotPanel SlotPanel;
             public Text TitleText;
             public Text VersionText;
             public Text SubtitleText;
@@ -28,6 +36,14 @@ namespace Game.UI
         [SerializeField] private Button _helpButton;
         [SerializeField] private GameObject _helpPanel;
         [SerializeField] private Button _helpCloseButton;
+        [SerializeField] private Button _settingsButton, _settingsCloseButton;
+        [SerializeField] private GameObject _settingsPanel;
+        [SerializeField] private Button _saveButton, _saveCloseButton;
+        [SerializeField] private GameObject _savePanel;
+        private SaveSlotPanel _slotPanel;
+
+        /// <summary>设置界面里的多存档位面板（由装配层注入）。</summary>
+        public SaveSlotPanel SlotPanel => _slotPanel;
         [SerializeField] private Text _titleText;
         [SerializeField] private Text _versionText;
         [SerializeField] private Text _subtitleText;
@@ -52,10 +68,17 @@ namespace Game.UI
 
             _startButton = refs.StartButton;
             _trialButton=refs.TrialButton;
-            _trialButton.onClick.AddListener(()=>OnTrialRequested?.Invoke());
+            if (_trialButton != null) _trialButton.onClick.AddListener(()=>OnTrialRequested?.Invoke());
             _helpButton = refs.HelpButton;
             _helpPanel = refs.HelpPanel;
             _helpCloseButton = refs.HelpCloseButton;
+            _settingsButton = refs.SettingsButton;
+            _settingsPanel = refs.SettingsPanel;
+            _settingsCloseButton = refs.SettingsCloseButton;
+            _saveButton = refs.SaveButton;
+            _savePanel = refs.SavePanel;
+            _saveCloseButton = refs.SaveCloseButton;
+            _slotPanel = refs.SlotPanel;
             _titleText = refs.TitleText;
             _versionText = refs.VersionText;
             _subtitleText = refs.SubtitleText;
@@ -81,9 +104,21 @@ namespace Game.UI
             if (_startButton != null) _startButton.onClick.AddListener(HandleStart);
             if (_helpButton != null) _helpButton.onClick.AddListener(HandleHelpToggle);
             if (_helpCloseButton != null) _helpCloseButton.onClick.AddListener(HandleHelpToggle);
+            if (_settingsButton != null) _settingsButton.onClick.AddListener(() => SetSettingsVisible(true));
+            if (_settingsCloseButton != null) _settingsCloseButton.onClick.AddListener(() => SetSettingsVisible(false));
+            if (_saveButton != null) _saveButton.onClick.AddListener(() => SetSaveVisible(true));
+            if (_saveCloseButton != null) _saveCloseButton.onClick.AddListener(() => SetSaveVisible(false));
 
             if (_helpPanel != null) _helpPanel.SetActive(false);
+            if (_settingsPanel != null) _settingsPanel.SetActive(false);
+            if (_savePanel != null) _savePanel.SetActive(false);
             SelectLevel(_selectedLevel);
+
+            // 第一次进入时直接展示操作与设置，之后由玩家主动打开。
+            if (PlayerPrefs.GetInt(TutorialSeenKey, 0) == 0 && _helpPanel != null)
+            {
+                SetHelpVisible(true);
+            }
         }
 
         private void Start()
@@ -91,7 +126,7 @@ namespace Game.UI
             if (_titleText != null) _titleText.text = "余烬守望";
             if (_versionText != null)
             {
-                _versionText.text = "";
+                _versionText.text = $"V{Application.version}   /   余烬守望";
             }
         }
 
@@ -104,7 +139,9 @@ namespace Game.UI
 
         public void SelectLevel(int index, bool notify=true)
         {
-            _selectedLevel = Mathf.Clamp(index, 0, _levelButtons.Length-1);
+            int count = _levelButtons != null ? _levelButtons.Length : 0;
+            _selectedLevel = count == 0 ? 0 : Mathf.Clamp(index, 0, count-1);
+            if (count == 0) { OnLevelRequested?.Invoke(_selectedLevel); return; }
             if (_levelLabels != null)
             {
                 for (int i = 0; i < _levelLabels.Length; i++)
@@ -123,7 +160,17 @@ namespace Game.UI
 
         void Update()
         {
-            if (_helpPanel.activeSelf) { if(Input.GetKeyDown(KeyCode.Escape))HandleHelpToggle();return; }
+            if (_settingsPanel != null && _settingsPanel.activeSelf)
+            {
+                if (Input.GetKeyDown(KeyCode.Escape)) SetSettingsVisible(false);
+                return;
+            }
+            if (_savePanel != null && _savePanel.activeSelf)
+            {
+                if (Input.GetKeyDown(KeyCode.Escape)) SetSaveVisible(false);
+                return;
+            }
+            if (_helpPanel != null && _helpPanel.activeSelf) { if(Input.GetKeyDown(KeyCode.Escape))HandleHelpToggle();return; }
             if(Input.GetKeyDown(KeyCode.Return)) HandleStart();
         }
         private void HandleStart()
@@ -134,9 +181,49 @@ namespace Game.UI
         private void HandleHelpToggle()
         {
             if (_helpPanel == null) return;
-            foreach(var b in _levelButtons)b.interactable=_helpPanel.activeSelf;
-            _trialButton.interactable=_startButton.interactable=_helpButton.interactable=_helpPanel.activeSelf;
-            _helpPanel.SetActive(!_helpPanel.activeSelf);
+            SetHelpVisible(!_helpPanel.activeSelf);
+        }
+
+        private void SetHelpVisible(bool visible)
+        {
+            if (_levelButtons != null) foreach(var b in _levelButtons) if (b) b.interactable=!visible;
+            if (_trialButton) _trialButton.interactable=!visible;
+            if (_startButton) _startButton.interactable=!visible;
+            if (_helpButton) _helpButton.interactable=!visible;
+            if (_saveButton) _saveButton.interactable=!visible;
+            _helpPanel.SetActive(visible);
+            // 关闭教学时直接关闭设置层，不能再调用“返回教学”的逻辑，避免面板被重新打开。
+            if (!visible && _settingsPanel != null) _settingsPanel.SetActive(false);
+            if (!visible && _savePanel != null) _savePanel.SetActive(false);
+            if (!visible) {
+                PlayerPrefs.SetInt(TutorialSeenKey, 1);
+                PlayerPrefs.Save();
+            }
+        }
+
+        private void SetSettingsVisible(bool visible)
+        {
+            if (_settingsPanel == null) return;
+            _settingsPanel.SetActive(visible);
+            if (visible && _slotPanel != null) _slotPanel.Refresh();
+            if (visible && _helpPanel != null) _helpPanel.SetActive(false);
+            if (visible && _savePanel != null) _savePanel.SetActive(false);
+            else if (!visible && _helpPanel != null && gameObject.activeSelf) _helpPanel.SetActive(true);
+        }
+
+        private void SetSaveVisible(bool visible)
+        {
+            if (_savePanel == null) return;
+            _savePanel.SetActive(visible);
+            if (_levelButtons != null) foreach (var b in _levelButtons) if (b) b.interactable = !visible;
+            if (_startButton) _startButton.interactable = !visible;
+            if (_trialButton) _trialButton.interactable = !visible;
+            if (_helpButton) _helpButton.interactable = !visible;
+            if (_settingsButton) _settingsButton.interactable = !visible;
+            if (visible && _slotPanel != null) _slotPanel.Refresh();
+            if (visible && _helpPanel != null) _helpPanel.SetActive(false);
+            if (visible && _settingsPanel != null) _settingsPanel.SetActive(false);
+            else if (!visible && _helpPanel != null && gameObject.activeSelf) _helpPanel.SetActive(true);
         }
 
         public void Show()

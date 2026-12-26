@@ -8,6 +8,7 @@ namespace Game.UI
     /// 世界空间敌人血条：跟随敌人显示血量比例。
     /// </summary>
     // @trace UI-002
+    [DefaultExecutionOrder(80)]
     public sealed class WorldHealthBar : MonoBehaviour
     {
         [SerializeField] private Transform _target;
@@ -15,11 +16,13 @@ namespace Game.UI
         [SerializeField] private float _width = 0.9f;
 
         private Gameplay.EnemyActor _enemy;
+        private HudController _hud;
         private Transform _fill;
         private GameObject _root;
 
-        public void Initialize(Gameplay.EnemyActor enemy)
+        public void Initialize(Gameplay.EnemyActor enemy, HudController hud)
         {
+            _hud = hud;
             _enemy = enemy;
             _target = enemy != null ? enemy.transform : null;
 
@@ -76,10 +79,20 @@ namespace Game.UI
 
             if (_target != null)
             {
-                _offsetY=_enemy.Config.VisualScale.y*1.15f+.32f;
+                _offsetY=_enemy.Config.VisualScale.y*1.15f+(_enemy.IsElite?.74f:.32f);
+                if (_enemy.Boss != null && _enemy.Boss.Form == Data.BossForm.Matriarch)
+                    _offsetY=3.08f+_enemy.Boss.Motion.y;
+                if (_enemy.Boss != null && _enemy.Boss.Form == Data.BossForm.Priest) _offsetY=4.18f;
                 transform.position = _target.position + Vector3.up * _offsetY;
-                _root.SetActive(_enemy.HealthRatio<1f || _enemy.Config.EnemyId=="boss");
-                _root.transform.localScale=_enemy.Config.EnemyId=="boss"?new Vector3(3,2,1):Vector3.one;
+                bool boss = _enemy.Boss != null;
+                var hero = GameEconomy.Hero;
+                // 顶部会优先切到正在施法的祭司，另一位仍需显示头顶血条。
+                bool focused = boss && hero && hero.ActionView && _hud && _hud.ShowsBoss(_enemy);
+                // 可击破目标由 HUD 标注名称和剩余血量，避免双重血条。
+                bool visible = !focused && !_enemy.IsObjective && (_enemy.IsElite || _enemy.HealthRatio < 1f || boss);
+                if (_root.activeSelf != visible) _root.SetActive(visible);
+                _root.transform.localScale=boss?new Vector3(2.3f,1.45f,1):
+                    _enemy.IsElite?new Vector3(1.7f,1.5f,1):Vector3.one;
             }
 
             float ratio = _enemy.HealthRatio;

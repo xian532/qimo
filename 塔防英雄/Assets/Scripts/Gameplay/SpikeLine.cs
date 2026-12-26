@@ -16,14 +16,13 @@ namespace Game.Gameplay
         readonly List<EnemyActor> targets = new List<EnemyActor>();
         float deploy, warning;
         HeroController hero;
-        Transform shield,sword,bootL,bootR,bandL,bandR,mantle;
-        Transform leftArm,leftForearm,leftCuff,leftHand,rightArm,rightForearm,rightCuff,rightHand;
-        float walk, shieldImpact;
+        Transform shield, sword;
+        DawnGuard armor;
+        float shieldImpact;
         TrailRenderer edge;
         Material goldEdge, iceEdge;
-        Vector3 previous;
         float swingStart, swingDuration;
-        Vector3 contact;
+        Vector3 contact,gripAtHit;
         bool seedTrail;
         int strike;
         public void Begin(HeroController owner)
@@ -33,14 +32,8 @@ namespace Game.Gameplay
             var model=hero.transform.Find("warden");
             if(!model)return;
             shield=model.Find("Aegis");
-            leftArm=model.Find("LeftArm");leftForearm=model.Find("LeftForearm");
-            leftCuff=model.Find("LeftCuff");leftHand=model.Find("LeftHand");
-            rightArm=model.Find("RightArm");rightForearm=model.Find("RightForearm");
-            rightCuff=model.Find("RightCuff");rightHand=model.Find("RightHand");
-            bootL=model.Find("LeftBoot");bootR=model.Find("RightBoot");
-            bandL=model.Find("LeftBand");bandR=model.Find("RightBand");
-            mantle=model.Find("Mantle");
-            previous=hero.transform.position;
+            armor=model.GetComponent<DawnGuard>();
+            if(armor) armor.Ready();
             if (sword && !edge)
             {
                 // 拖尾随本关回收，取剑身上的真实位置，兼容模型与程序造型。
@@ -67,13 +60,19 @@ namespace Game.Gameplay
             GameEvents.MeleeSwing-=Slash;
             if(edge){edge.emitting=false;edge.Clear();}
             swingDuration=shieldImpact=0;
-            if(sword)sword.parent.localRotation=Quaternion.identity;
+            if(armor) armor.Ready();
         }
         void Slash(Vector3 pos, Vector3 dir, int stage)
         {
-            if(!hero || hero.IsDead)return;
+            if(!hero || hero.IsDead || !sword)return;
             strike=stage;
             contact=pos;
+            // 以实时命中点倒推握柄。近身收肘，远处反击由剑气衔接，不改索敌与伤害。
+            Vector3 local=sword.parent.InverseTransformPoint(pos);
+            Vector3 axis=Quaternion.Euler(HitPitch(stage),HitYaw(stage),0)*Vector3.up;
+            float depth=Mathf.Clamp(local.z*(stage==4?.59f:.48f),.16f,stage==4?.85f:.73f);
+            float along=Mathf.Clamp((local.z-depth)/axis.z,.08f,1.19f);
+            gripAtHit=new Vector3(-axis.x*along,local.y-axis.y*along,depth);
             seedTrail=true;
             if(edge)
             {
@@ -85,6 +84,9 @@ namespace Game.Gameplay
             swingStart=Time.time;
             swingDuration=strike==3?.49f:strike==4?.26f:.37f;
         }
+        static float HitPitch(int stage) => stage==4?82:stage==3?87:stage==2?102:74;
+        static float HitYaw(int stage) => stage==4?-16:stage==3?-31:stage==2?-24:-21;
+
         void Resonate(string id)
         {
             if(!hero || Time.timeScale<=0)return;
@@ -124,6 +126,7 @@ namespace Game.Gameplay
             p.flash=Time.time+.42f;
             p.next=Time.time+3.4f;
             GameEvents.RaiseSplashEffect(pos,radius);
+            GameEvents.RaiseCombatCue("blast",pos);
             foreach(var enemy in targets)
             {
                 if(!enemy || enemy.IsDead) continue;
@@ -148,18 +151,16 @@ namespace Game.Gameplay
             float cut=Mathf.SmoothStep(0,1,Mathf.InverseLerp(hold,end,elapsed));
             float weight=swingDuration<=0?0:1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(end,swingDuration,elapsed));
             float twist=thrust?-9:heavy?-34:rising?18:-16;
-            sword.parent.localRotation=Quaternion.Euler(
-                weight*(thrust?9:heavy?6:3),weight*twist*cut,0);
-            // 斜劈、反挑、横扫、突刺。以剑刃方向为轴计算拖尾，避免收招时倒放弧线。
-            float yaw=-14+cut*(thrust?0:heavy?-91:rising?78:-57);
-            float pitch=(thrust?81:heavy?84:rising?95:78)+cut*(thrust?0:heavy?3:rising?-51:35);
-            Vector3 grip=new Vector3(.35f+cut*(thrust?0:rising?.44f:-.23f),
-                1.13f+cut*(thrust?0:rising?.25f:heavy?0:-.23f),
-                (thrust?.85f:.72f)-cut*(thrust?.13f:.19f));
-            sword.localPosition=Vector3.Lerp(new Vector3(.64f,.81f,.21f),grip,weight);
-            sword.localRotation=hero.Guarding?Quaternion.Euler(15,0,-48):
-                Quaternion.Slerp(Quaternion.Euler(18,0,-12),Quaternion.Euler(pitch,yaw,0),weight);
-            EmberForge.PoseArm(sword,1,rightArm,rightForearm,rightCuff,rightHand);
+            // 起手沿刀锋与接触点对齐，转身带动收招，脚掌留在地面。
+            var turn=Quaternion.Euler(weight*cut*(thrust?9:heavy?6:3),weight*twist*cut,0);
+            float yaw=Mathf.Lerp(HitYaw(strike),thrust?-14:heavy?-105:rising?64:-71,cut);
+            float pitch=Mathf.Lerp(HitPitch(strike),thrust?81:heavy?87:rising?44:113,cut);
+            var exit=new Vector3(thrust?.35f:rising?.79f:.12f,thrust || heavy?1.13f:rising?1.38f:.90f,thrust?.72f:.53f);
+            Vector3 grip=Vector3.Lerp(gripAtHit,exit,cut);
+            sword.localPosition=turn*Vector3.Lerp(new Vector3(.64f,.81f,.21f),grip,weight);
+            sword.localRotation=turn*(hero.Guarding?Quaternion.Euler(15,0,-48):
+                Quaternion.Slerp(Quaternion.Euler(18,0,-12),Quaternion.Euler(pitch,yaw,0),weight));
+            if(armor) armor.Stance(strike,weight,cut,hero.Guarding,shieldImpact);
             if(!edge)return;
             Vector3 tip=sword.TransformPoint(Vector3.up*1.22f);
             edge.transform.position=tip;
@@ -173,7 +174,7 @@ namespace Game.Gameplay
                     Vector3 axis=Quaternion.Euler(pitch+(heavy?0:rising?21:-27)*u,
                         yaw+(heavy?118:rising?-78:95)*u,0)*Vector3.up;
                     edge.AddPosition(thrust?Vector3.Lerp(tip,sword.position,u):
-                        sword.parent.TransformPoint(grip+axis*1.22f));
+                        sword.parent.TransformPoint(turn*(grip+axis*1.22f)));
                 }
                 if(thrust && Vector3.Dot(contact-tip,hero.transform.forward)>0)
                     edge.AddPosition(contact);
@@ -184,21 +185,6 @@ namespace Game.Gameplay
         void Update()
         {
             if(!hero || Time.timeScale<=0)return;
-            if(bootL && bootR){
-                float distance=(hero.transform.position-previous).magnitude;
-                previous=hero.transform.position;
-                walk+=distance*5.4f;
-                float step=distance>.001f?Mathf.Sin(walk):0;
-                bootL.localPosition=new Vector3(-.22f,.02f+Mathf.Max(0,step)*.14f,step*.19f);
-                bootR.localPosition=new Vector3(.22f,.02f+Mathf.Max(0,-step)*.14f,-step*.19f);
-                if(bandL)bandL.localPosition=bootL.localPosition+new Vector3(-.02f,.12f,.07f);
-                if(bandR)bandR.localPosition=bootR.localPosition+new Vector3(.02f,.12f,.07f);
-                if(mantle){
-                    float sway=distance>.001f?.24f+.08f*Mathf.Sin(walk):.025f*(1+Mathf.Sin(Time.time*3));
-                    mantle.localPosition=new Vector3(0,.24f,-.49f-sway);
-                    mantle.localRotation=Quaternion.Euler(sway*52,0,0);
-                }
-            }
             if(shield){
                 float t=1f-Mathf.Exp(-30f*Time.deltaTime);
                 shieldImpact=Mathf.Max(0f,shieldImpact-Time.deltaTime*4.8f);
@@ -208,7 +194,6 @@ namespace Game.Gameplay
                 shield.localPosition=Vector3.Lerp(shield.localPosition,goal,t);
                 shield.localRotation=Quaternion.Slerp(shield.localRotation,Quaternion.Euler(90-16*recoil,hero.Guarding?0:-23,0),t);
                 shield.localScale=Vector3.Lerp(shield.localScale,Vector3.one*(hero.Guarding?1.65f:1),t);
-                EmberForge.PoseArm(shield,-1,leftArm,leftForearm,leftCuff,leftHand);
             }
             if(!hero.IsDead && Input.GetKeyDown(KeyCode.R) && Time.time>=deploy)Place();
             foreach(var p in plates){

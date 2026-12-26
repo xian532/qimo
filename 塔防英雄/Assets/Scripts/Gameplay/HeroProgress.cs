@@ -48,6 +48,50 @@ namespace Game.Gameplay
         Record data;
         bool dirty;
         public int XP => data.xp;
+        /// <summary>本存档使用的数据键（与存档位一一对应）。</summary>
+        public string SaveKey => key;
+        /// <summary>导出当前进度的序列化数据，用于写入另一个存档位（覆盖）。</summary>
+        public string ExportJson() => JsonUtility.ToJson(data);
+
+        /// <summary>某个存档位的进度摘要，供设置界面展示，不改动任何存档数据。</summary>
+        public readonly struct Summary
+        {
+            public readonly bool Exists;
+            public readonly int Level, XP, Cleared, Stars;
+            public Summary(bool exists, int level, int xp, int cleared, int stars)
+            {
+                Exists = exists;
+                Level = level;
+                XP = xp;
+                Cleared = cleared;
+                Stars = stars;
+            }
+        }
+
+        /// <summary>只读窥探指定存档键的进度，不写回、不迁移。</summary>
+        public static Summary Peek(string saveKey)
+        {
+            if (string.IsNullOrEmpty(saveKey) || !PlayerPrefs.HasKey(saveKey))
+                return new Summary(false, 1, 0, 0, 0);
+            string json = PlayerPrefs.GetString(saveKey, "");
+            if (json.Length == 0) return new Summary(false, 1, 0, 0, 0);
+            Record record = null;
+            try { record = JsonUtility.FromJson<Record>(json); }
+            catch (System.ArgumentException) { return new Summary(false, 1, 0, 0, 0); }
+            if (record == null) return new Summary(false, 1, 0, 0, 0);
+
+            int cleared = 0, stars = 0;
+            if (record.medals != null)
+            {
+                foreach (var medal in record.medals)
+                {
+                    if (medal == null) continue;
+                    cleared++;
+                    stars += Mathf.Clamp(medal.stars, 0, 3);
+                }
+            }
+            return new Summary(true, Mathf.Clamp(record.level, 1, LevelCap), Mathf.Max(0, record.xp), cleared, stars);
+        }
         public int SessionEarned { get; private set; }
         public int Level => data.level;
         public int LevelCost => Level>=LevelCap ? -1 : 40+20*(Level-1);
@@ -61,9 +105,13 @@ namespace Game.Gameplay
             return rank==0 ? Tuition[slot] : 65*rank;
         }
 
-        public HeroProgress(string saveKey="EmberWatch.Hero.v1")
+        /// <summary>
+        /// 读取指定存档键的进度。saveKey 留空时使用当前存档位的键（多存档位接入前的默认值即旧版单存档键，
+        /// 旧存档继续可读）。
+        /// </summary>
+        public HeroProgress(string saveKey=null)
         {
-            key=saveKey;
+            key=saveKey ?? SaveSlots.ActiveKey;
             string json=PlayerPrefs.GetString(key,"");
             if(json.Length>0)
             {
@@ -125,6 +173,19 @@ namespace Game.Gameplay
             PlayerPrefs.SetString(key,JsonUtility.ToJson(data));
             PlayerPrefs.Save();
             dirty=false;
+            // 落盘后同步该存档位的最近保存时间，供设置界面展示。
+            SaveSlots.Touch(key);
+        }
+
+        /// <summary>把当前进度强制写入指定存档位（覆盖），不改变当前存档，也不切换。</summary>
+        public bool OverwriteSlot(int slotNumber, out string message)
+        {
+            if (IsTemporary)
+            {
+                message = "当前进度不在存档中，无法覆盖";
+                return false;
+            }
+            return SaveSlots.TryWrite(slotNumber, ExportJson(), out message);
         }
 
         public void Reward(string enemyId)
