@@ -215,7 +215,8 @@ namespace Game.Boot
             caption = MakeText(root.transform, 34, TextAnchor.MiddleCenter, Color.white);
             caption.rectTransform.anchorMin = new Vector2(.5f,.5f); caption.rectTransform.anchorMax = caption.rectTransform.anchorMin;
             caption.rectTransform.sizeDelta = new Vector2(1100,150); caption.rectTransform.anchoredPosition = new Vector2(0,-481);
-            title = MakeText(root.transform, 92, TextAnchor.MiddleCenter, new Color(1f,.80f,.45f,1f));
+            title = MakeText(root.transform, 92, TextAnchor.MiddleCenter, new Color(1f,.85f,.53f,1f));
+            title.gameObject.AddComponent<GildedTitle>();
             title.fontStyle = FontStyle.Bold; title.rectTransform.anchorMin = new Vector2(.5f,.5f); title.rectTransform.anchorMax = title.rectTransform.anchorMin;
             title.rectTransform.sizeDelta = new Vector2(1200,130); title.rectTransform.anchoredPosition = new Vector2(-426,38);
             subtitle = MakeText(root.transform, 25, TextAnchor.MiddleCenter, new Color(1f,.92f,.72f,1f));
@@ -251,7 +252,7 @@ namespace Game.Boot
             var go = new GameObject("OpeningText"); go.transform.SetParent(parent, false);
             var text = go.AddComponent<Text>();
             // Unity 2022.3 已移除 Arial.ttf 这个内置资源名，使用兼容的运行时字体。
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.font = chapter ? chapter.font : UiBuilder.ResolveFont();
             text.fontSize = size; text.alignment = anchor; text.color = color; text.raycastTarget = false; return text;
         }
 

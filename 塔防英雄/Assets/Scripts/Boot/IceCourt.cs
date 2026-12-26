@@ -168,7 +168,7 @@ namespace Game.Boot
 
         void WaveStarted(int level,int index)
         {
-            searching = waves && index>=0 && index<waves.WaveCount && waves.Level.Waves[index].IsBoss;
+            searching = waves && waves.IsBossWave(index);
         }
 
         void Update()

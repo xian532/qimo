@@ -39,7 +39,8 @@ namespace Game.Gameplay
                     break;
                 default: return null;
             }
-            var minion=SpawnFromPool(unit,false,BossForm.Lord,position,owner);
+            var boost=FullBossPressure ? PressureAt(CurrentWaveIndex) : default;
+            var minion=SpawnFromPool(unit,false,BossForm.Lord,position,owner,boost);
             _aliveEnemies++;
             return minion;
         }
@@ -73,7 +74,7 @@ namespace Game.Gameplay
             if ((target-transform.position).sqrMagnitude > _config.AttackRange*_config.AttackRange)
             {
                 _stateMachine.TryChange(EnemyState.Chasing);
-                MoveTowards(target,_config.MoveSpeed);
+                MoveTowards(target,marchSpeed);
             }
             else
             {

@@ -15,6 +15,13 @@ namespace Game.Gameplay
         [SerializeField] private HeroConfig _config;
         internal readonly RunCombat Combat=new RunCombat();
         public RunBoons Boons=>Combat.Boons;
+        public void ShowcaseBoon(int id)
+        {
+            if((uint)id>=RunBoons.Count || Boons.Rank(id)==0)return;
+            RogueEffect.Play((BoonId)id,Boons.Rank(id),transform.position,owner:transform);
+            for(int bit=1;bit<=(int)Fusion.StormGuard;bit<<=1)
+                if((Boons.Discovered & (Fusion)bit)!=0)RogueEffect.Fuse((Fusion)bit,transform.position,transform);
+        }
         public int RunHits(int id)=>Combat.Hits(id);
         public void ResetRunCombat()=>Combat.Reset();
 
@@ -26,6 +33,7 @@ namespace Game.Gameplay
         readonly float[] cooldowns=new float[HeroProgress.Count];
         readonly System.Collections.Generic.List<EnemyActor> victims=new System.Collections.Generic.List<EnemyActor>();
         Transform spirit, knight;
+        DawnGuard armor;
         HeroEffects effects;
         internal void Earn(string enemyId,Vector3 at)
         {
@@ -98,7 +106,7 @@ namespace Game.Gameplay
             if (held && !lastGuard && Time.time>=nextParry &&
                 (SimulatedGuardHeld || Input.GetMouseButtonDown(1)))
             {
-                parryUntil=Time.time+ParryWindow;
+                parryUntil=Time.time+ParryWindow+Combat.Proc(BoonId.Timing,transform.position);
                 nextParry=Time.time+GuardRearm;
             }
             if (!held) parryUntil=0;
@@ -117,7 +125,7 @@ namespace Game.Gameplay
         public int NovaLevel => Progress.Rank(0);
         public float Cooldown(int slot) => cooldowns[slot];
         public float AttackPower => _config.AttackDamage+(Progress.Level-1)*HeroProgress.AttackStep+Progress.GearBonus(0);
-        public int CounterDamage => Mathf.RoundToInt(AttackPower*3.5f)+Progress.GearBonus(2)+18*Boons.Rank(10);
+        public int CounterDamage => Mathf.RoundToInt(AttackPower*3.5f)+Progress.GearBonus(2)+(int)Boons.Value(BoonId.Counter);
         private float _lastDamageTime;
         private float _respawnRemaining;
         private Vector3 _moveDirection;
@@ -137,7 +145,8 @@ namespace Game.Gameplay
             dashThrough=ActionView && TargetInReach(18f) &&
                 Vector3.Dot(dashDir,(LockedTarget.transform.position-transform.position).normalized)>.8f;
             queuedTarget = null;
-            dash=.19f;dashCd=3.2f;_knockbackVelocity=Vector3.zero;
+            dash=.19f;dashCd=3.2f-Combat.Proc(BoonId.QuickDash,transform.position);_knockbackVelocity=Vector3.zero;
+            Combat.OnDash(transform.position);
             GameEvents.RaiseHeroPulse(HeroPulse.Dash,transform,transform.position,0);
             return true;
         }
@@ -147,7 +156,8 @@ namespace Game.Gameplay
         uint queuedLife;
         float queuedUntil;
         bool queuedCounter, lastSimulatedAttack;
-        float RecoveryDuration => StrikeStage == 4 ? CounterRecovery : _config.AttackInterval;
+        float SwingInterval => _config.AttackInterval/(1+Boons.Value(BoonId.QuickBlade)*.01f);
+        internal float RecoveryDuration => StrikeStage == 4 ? CounterRecovery : SwingInterval;
         public float AttackRecovery => Mathf.Clamp01(_attackCooldown / RecoveryDuration);
         public float ComboRemaining
         {
@@ -194,9 +204,11 @@ namespace Game.Gameplay
 
         void OnDisable()
         {
+            // Trial results freeze game time immediately. Complete only the visible fall.
+            if(IsDead && armor)armor.FinishFall();
             TravelVelocity = Vector3.zero;
             effects?.Clear();
-            Combat.ClearArcs();
+            RogueEffect.Clear();
             queuedTarget = null;
             SimulatedGuardHeld=false;
             Progress?.Save();
@@ -238,7 +250,9 @@ namespace Game.Gameplay
             _moveDirection=Vector3.zero;
             TravelVelocity=Vector3.zero;
             knight=transform.Find("warden");
+            armor=knight?knight.GetComponent<DawnGuard>():null;
             if(knight)knight.gameObject.SetActive(true);
+            if(armor)armor.BeginCombat();
             if(!spirit)
             {
                 spirit=EmberForge.Root(transform,"Soul",Vector3.up);
@@ -270,7 +284,6 @@ namespace Game.Gameplay
             if(effects==null && GameEconomy.Waves)
                 effects=new HeroEffects(transform,GameEconomy.Waves.transform.parent);
             effects?.Tick();
-            Combat.Tick();
             for(int i=0;i<cooldowns.Length;i++) cooldowns[i]=Mathf.Max(0,cooldowns[i]-Time.deltaTime);
             ReadGuard();
             UpdateMovement();
@@ -285,6 +298,20 @@ namespace Game.Gameplay
             }
         }
 
+        void LateUpdate()
+        {
+            if(!armor || !armor.HasCombatMotion || IsDead || Time.timeScale<=0)return;
+            bool held=Guarding;
+            armor.Block(held);
+            // Only anticipate a buffered or held follow-up. Leave range, damage and recovery unchanged.
+            float lead=Mathf.Min(.17f,RecoveryDuration*.32f);
+            bool prepare=!held && dash<=0 && !CounterReady && combo>0 && _attackCooldown>0 &&
+                _attackCooldown<lead && (queuedTarget || SimulatedAttackHeld ||
+                    (MouseReady && !suppressAttack && Input.GetMouseButton(0))) &&
+                EnemyRegistry.FindNearest(transform.position,_config.AttackRange);
+            armor.PrepareCombo(prepare?combo+1:0,prepare?1-_attackCooldown/lead:0);
+        }
+
         private void UpdateAlive()
         {
             UpdateAttack();
@@ -292,9 +319,13 @@ namespace Game.Gameplay
             UpdateRegen();
         }
 
+        bool SingleLife => GameEconomy.Waves && GameEconomy.Waves.Challenge;
         private void UpdateDead()
         {
-            spirit.localPosition=Vector3.up*(1.15f+.14f*Mathf.Sin(Time.time*5));
+            if(SingleLife)return;
+            float rise=Mathf.SmoothStep(0,1,(_config.RespawnSeconds-_respawnRemaining)/.65f);
+            spirit.localScale=Vector3.one*(rise*.5f);
+            spirit.localPosition=Vector3.up*(1+rise*(.70f+.09f*Mathf.Sin(Time.time*5)));
             spirit.Rotate(Vector3.up,110f*Time.deltaTime);
             _respawnRemaining -= Time.deltaTime;
             if (_respawnRemaining <= 0f)
@@ -478,7 +509,7 @@ namespace Game.Gameplay
                 return;
             }
 
-            _attackCooldown = _config.AttackInterval;
+            _attackCooldown = SwingInterval;
             _stateMachine.TryChange(HeroState.Attacking);
 
             // 出刀时面向目标（仅水平面），让刀光方向与攻击目标一致
@@ -496,6 +527,7 @@ namespace Game.Gameplay
             float inset = primary.Config.VisualScale.z * .34f;
             Vector3 contact = transform.position + Vector3.up * 1.02f
                 + transform.forward * Mathf.Max(.35f, toTarget.magnitude - inset);
+            if(!counter)Combat.Proc(BoonId.QuickBlade,contact);
             GameEvents.RaiseMeleeSwing(contact, transform.forward, StrikeStage);
 
             if(counter)
@@ -507,9 +539,9 @@ namespace Game.Gameplay
                 var victim=primary;
                 GameEvents.RaiseHeroAbilityUsed("counter");
                 GameEvents.RaiseSplashEffect(primary.transform.position,1.8f);
-                Combat.OnCounter();
+                Combat.OnCounter(this);
                 victim.TakeDamage(CounterDamage,transform.position);
-                Combat.Chain(victim,6);
+                Combat.Chain(victim,BoonId.ArcCounter);
                 bool boosted=false, focusing=false;
                 foreach(var tower in TowerRegistry.All)
                 {
@@ -526,23 +558,23 @@ namespace Game.Gameplay
             if(combo>=3){
                 GameEvents.RaiseHeroAbilityUsed("finisher");
                 combo=0;
-                float radius=_config.AttackRange+.7f;
+                float radius=Combat.Expand(BoonId.WideSweep,transform.position,_config.AttackRange+.7f);
                 GameEvents.RaiseSplashEffect(transform.position,radius);
                 // 连爆可能在同一帧移除多名敌人，横扫要遍历命中时的快照。
                 EnemyRegistry.FindWithin(transform.position,radius,victims);
                 for(int i=victims.Count-1;i>=0;i--){
                     var victim=victims[i];
                     if(!victim || victim.IsDead)continue;
-                    Combat.OnBlade(victim);
-                    victim.TakeDamage(DamageResolver.Resolve(AttackPower,1.5f,0,1,victim.Armor),transform.position);
+                    int bonus=Combat.OnBlade(victim,true);
+                    victim.TakeDamage(DamageResolver.Resolve(AttackPower,1.5f,0,1,victim.Armor)+bonus,transform.position);
                 }
             }
             else
             {
-                Combat.OnBlade(primary);
-                primary.TakeDamage(DamageResolver.Resolve(AttackPower,1,0,1,primary.Armor),transform.position);
+                int bonus=Combat.OnBlade(primary,false);
+                primary.TakeDamage(DamageResolver.Resolve(AttackPower,1,0,1,primary.Armor)+bonus,transform.position);
             }
-            Combat.Chain(primary,4);
+            Combat.Chain(primary,BoonId.ArcBlade);
         }
 
         void UpdateAbilities()
@@ -555,10 +587,17 @@ namespace Game.Gameplay
         {
             if (Time.time - _lastDamageTime < _config.RegenDelay) return;
             if (CurrentHealth >= MaxHealth) return;
-            regen+=_config.RegenPerSecond*Time.deltaTime;
+            regen+=(_config.RegenPerSecond+Boons.Value(BoonId.Regen))*Time.deltaTime;
             int points=Mathf.FloorToInt(regen);
             if(points==0)return;
             regen-=points;
+            Combat.Proc(BoonId.Regen,transform.position);
+            RestoreHealth(points);
+        }
+
+        internal void RestoreHealth(int points)
+        {
+            if(IsDead || points<=0 || CurrentHealth>=MaxHealth)return;
             CurrentHealth = Mathf.Min(MaxHealth, CurrentHealth + points);
             GameEvents.RaiseActorDamaged(ActorKind.Hero, CurrentHealth, MaxHealth);
         }
@@ -572,6 +611,13 @@ namespace Game.Gameplay
             return false;
         }
 
+        public ArtStats SkillStats(int slot,int rank)
+        {
+            var skill=HeroProgress.Stats(_config,slot,rank);
+            float radius=skill.Radius>0 ? skill.Radius+Boons.Value(BoonId.Reach) : 0;
+            return new ArtStats(skill.Power,radius,skill.Cooldown*(1-Boons.Value(BoonId.Haste)*.01f),skill.Duration);
+        }
+
         public bool TryUseNova()=>TryCast(0);
         public bool TryCast(int slot)
         {
@@ -580,14 +626,13 @@ namespace Game.Gameplay
             int rank=Progress.Rank(slot);
             if(rank==0)return Explain("按 K 打开成长页，学习"+HeroProgress.Names[slot]);
             if(Guarding)return Explain("松开右键后施放技能");
-            var skill=HeroProgress.Stats(_config,slot,rank);
+            var skill=SkillStats(slot,rank);
             var id=(ArtId)slot;
             Vector3 center=transform.position;
             if(id==ArtId.Renewal)
             {
                 if(CurrentHealth>=MaxHealth)return Explain("生命已满");
-                CurrentHealth=Mathf.Min(MaxHealth,CurrentHealth+(int)skill.Power);
-                GameEvents.RaiseActorDamaged(ActorKind.Hero,CurrentHealth,MaxHealth);
+                RestoreHealth((int)skill.Power);
                 GameEvents.RaiseHeroAbilityUsed("heal");
                 GameEvents.RaiseHeroPulse(HeroPulse.Renewal,transform,center,0);
             }
@@ -602,6 +647,7 @@ namespace Game.Gameplay
                 var pulse=id==ArtId.Quake ? HeroPulse.Quake : id==ArtId.Frost ? HeroPulse.Frost : HeroPulse.Sunfall;
                 GameEvents.RaiseHeroPulse(pulse,transform,center,skill.Radius);
                 GameEvents.RaiseHeroAbilityUsed(id==ArtId.Quake?"nova":id==ArtId.Frost?"frost":"sun");
+                Combat.Proc(BoonId.Reach,center,skill.Radius);
                 EnemyRegistry.FindWithin(center,skill.Radius,victims);
                 foreach(var enemy in victims)
                 {
@@ -609,11 +655,13 @@ namespace Game.Gameplay
                     if(id==ArtId.Frost) enemy.ApplySlow(.7f,skill.Duration);
                     int damage=DamageResolver.Resolve(skill.Power,1,0,id==ArtId.Quake?1.6f:1,enemy.Armor);
                     if(id==ArtId.Quake)damage+=Combat.QuakeBonus(enemy);
+                    damage+=(int)Combat.Proc(BoonId.Scorch,enemy.transform.position);
                     enemy.TakeDamage(damage,center);
                 }
             }
             queuedTarget = null;
             effects?.Cast(id,center,skill.Radius);
+            Combat.Proc(BoonId.Haste,transform.position);
             cooldowns[slot]=skill.Cooldown;
             return true;
         }
@@ -636,7 +684,7 @@ namespace Game.Gameplay
                 GameEvents.RaiseHeroAbilityUsed("parry");
                 GameEvents.RaiseCombatCue("parry",transform.position+Vector3.up*1.05f+transform.forward*.71f-transform.right*.13f);
                 GameEvents.RaiseSplashEffect(transform.position,1.89f);
-                Combat.OnParry(transform.position);
+                Combat.OnParry(this);
                 Explain("完美格挡    松开右键，左键反击");
                 return true;
             }
@@ -658,6 +706,8 @@ namespace Game.Gameplay
                     GameEvents.RaiseCombatCue("guard",transform.position+Vector3.up*1.05f+transform.forward*.71f-transform.right*.13f);
                 }
             }
+            if(CurrentHealth<=MaxHealth*.4f && Boons.Rank(BoonId.LastStand)>0)
+                amount=Mathf.Max(1,Mathf.RoundToInt(amount*(1-Combat.Proc(BoonId.LastStand,transform.position)*.01f)));
             DamageTaken+=Mathf.Min(CurrentHealth,amount);
             CurrentHealth = Mathf.Max(0, CurrentHealth - amount);
             _lastDamageTime = Time.time;
@@ -677,16 +727,18 @@ namespace Game.Gameplay
         private void Die()
         {
             _stateMachine.TryChange(HeroState.Dead);
-            _respawnRemaining = _config.RespawnSeconds;
+            _respawnRemaining = SingleLife ? 0 : _config.RespawnSeconds;
             _knockbackVelocity=Vector3.zero;
             counterUntil=parryUntil=0;
             dash=_attackCooldown=regen=0;
             queuedTarget = null;
             combo=StrikeStage=0;
-            if(knight)knight.gameObject.SetActive(false);
-            spirit.gameObject.SetActive(true);
+            if(knight && (!armor || !armor.Fall()))knight.gameObject.SetActive(false);
+            spirit.localScale=Vector3.zero;
+            spirit.gameObject.SetActive(!SingleLife);
             GameEvents.RaiseActorDied(ActorKind.Hero);
             GameEvents.RaiseHeroDeathEffect(transform.position);
+            if(SingleLife)GameEvents.RaiseBattleStateChanged(BattleState.Defeat);
         }
 
         private void Respawn()
@@ -696,6 +748,7 @@ namespace Game.Gameplay
             dashCd=0;
             protectedUntil=Time.time+2;
             if(knight)knight.gameObject.SetActive(true);
+            if(armor)armor.Ready();
             spirit.gameObject.SetActive(false);
             GameEvents.RaiseIceEffect(transform.position,5);
             // Dead 为终态，必须走强制复位，否则英雄阵亡后永远无法复活

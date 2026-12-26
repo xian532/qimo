@@ -1,5 +1,6 @@
 ﻿using UnityEngine;
 using UnityEngine.UI;
+using Game.Gameplay;
 
 namespace Game.UI
 {
@@ -12,9 +13,11 @@ namespace Game.UI
     {
         const string TutorialSeenKey = "EmberWatch.Tutorial.Seen.v1";
         /// <summary>开始界面视图引用集合。</summary>
+        [System.Serializable]
         public sealed class StartScreenRefs
         {
-            public Button StartButton,TrialButton;
+            public Button StartButton,TrialButton,EndlessButton,ChallengeButton;
+            public Text EndlessRecord,ChallengeRecord;
             public Button HelpButton;
             public GameObject HelpPanel;
             public Button HelpCloseButton;
@@ -53,6 +56,18 @@ namespace Game.UI
 
         /// <summary>玩家点击「开始」时触发（使用当前选中的关卡）。</summary>
         public System.Action OnStartRequested, OnTrialRequested;
+        public System.Action<DefenseMode> OnDefenseRequested;
+        StartScreenRefs menu;
+        public void SetDefenseRecords(int best,bool won)
+        {
+            if(menu.EndlessRecord)menu.EndlessRecord.text=$"最佳  {best} 波";
+            if(menu.ChallengeRecord)menu.ChallengeRecord.text=won?"已攻克":"未攻克";
+        }
+        void EnableModes(bool enabled)
+        {
+            if(menu.EndlessButton)menu.EndlessButton.interactable=enabled;
+            if(menu.ChallengeButton)menu.ChallengeButton.interactable=enabled;
+        }
 
         /// <summary>玩家选择关卡时触发，参数为关卡序号（0 起）。</summary>
         public System.Action<int> OnLevelRequested;
@@ -66,6 +81,9 @@ namespace Game.UI
         {
             if (refs == null) return;
 
+            menu=refs;
+            if(refs.EndlessButton)refs.EndlessButton.onClick.AddListener(()=>OnDefenseRequested?.Invoke(DefenseMode.Endless));
+            if(refs.ChallengeButton)refs.ChallengeButton.onClick.AddListener(()=>OnDefenseRequested?.Invoke(DefenseMode.Challenge));
             _startButton = refs.StartButton;
             _trialButton=refs.TrialButton;
             if (_trialButton != null) _trialButton.onClick.AddListener(()=>OnTrialRequested?.Invoke());
@@ -149,7 +167,7 @@ namespace Game.UI
                     if (_levelLabels[i] == null) continue;
                     var selected=_levelButtons[i].transform.Find("Selected");
                     if(selected)selected.gameObject.SetActive(i==_selectedLevel);
-                    _levelButtons[i].image.color = i == _selectedLevel ? new Color32(65,65,76,240) : new Color32(37,37,44,192);
+                    _levelButtons[i].image.color = i == _selectedLevel ? Color.white : new Color(.9f,.87f,.95f,.96f);
                     _levelLabels[i].color = i == _selectedLevel
                         ? new Color32(255,250,239,255)
                         : new Color(0.78f, 0.80f, 0.86f);
@@ -186,6 +204,7 @@ namespace Game.UI
 
         private void SetHelpVisible(bool visible)
         {
+            EnableModes(!visible);
             if (_levelButtons != null) foreach(var b in _levelButtons) if (b) b.interactable=!visible;
             if (_trialButton) _trialButton.interactable=!visible;
             if (_startButton) _startButton.interactable=!visible;
@@ -215,6 +234,7 @@ namespace Game.UI
         {
             if (_savePanel == null) return;
             _savePanel.SetActive(visible);
+            EnableModes(!visible);
             if (_levelButtons != null) foreach (var b in _levelButtons) if (b) b.interactable = !visible;
             if (_startButton) _startButton.interactable = !visible;
             if (_trialButton) _trialButton.interactable = !visible;
@@ -223,7 +243,6 @@ namespace Game.UI
             if (visible && _slotPanel != null) _slotPanel.Refresh();
             if (visible && _helpPanel != null) _helpPanel.SetActive(false);
             if (visible && _settingsPanel != null) _settingsPanel.SetActive(false);
-            else if (!visible && _helpPanel != null && gameObject.activeSelf) _helpPanel.SetActive(true);
         }
 
         public void Show()

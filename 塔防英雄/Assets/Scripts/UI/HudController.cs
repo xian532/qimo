@@ -14,6 +14,7 @@ namespace Game.UI
     [DefaultExecutionOrder(40)] // 在战斗镜头构图后定位目标，先于头顶血条更新。
     public sealed class HudController : MonoBehaviour
     {
+        [System.Serializable]
         public sealed class ObjectiveTag
         {
             public RectTransform Root;
@@ -22,6 +23,7 @@ namespace Game.UI
         }
 
         /// <summary>HUD 视图引用集合：引导层创建控件后一次性注入。</summary>
+        [System.Serializable]
         public sealed class HudRefs
         {
             public Image HeroHealthFill;
@@ -39,8 +41,8 @@ namespace Game.UI
             public GameObject MeleePanel;
             public Text MeleeText;
             public Image MeleeIcon, MeleeTimer;
-            public readonly Image[] MeleeSteps = new Image[3];
-            public readonly ObjectiveTag[] Objectives = new ObjectiveTag[2];
+            public Image[] MeleeSteps = new Image[3];
+            public ObjectiveTag[] Objectives = new ObjectiveTag[2];
             public Image GoldIcon,CrystalIcon,GateIcon,GuardIcon,ResourceDivider;
             public Image[] ArtIcons=new Image[HeroProgress.Count];
             public Text[] ArtKeys=new Text[HeroProgress.Count];
@@ -183,11 +185,17 @@ namespace Game.UI
 
         private void OnWaveStarted(int levelIndex, int waveIndex)
         {
-            if (_waveText != null) _waveText.text = $"波次 {waveIndex + 1} / {GameEconomy.WaveCount}";
+            var waves=GameEconomy.Waves;
+            bool endless=waves && waves.Endless;
+            int total=GameEconomy.WaveCount;
+            int position=endless && total>0 ? waveIndex%total+1 : waveIndex+1;
+            if (_waveText != null) _waveText.text = endless
+                ? $"无尽  第 {waveIndex+1} 波    ·    {(position==total?"首领来袭":$"距首领 {total-position} 波")}"
+                : $"{(waves && waves.Challenge?"挑战 · 一命":"波次")} {waveIndex+1} / {total}";
             if (_waveProgressFill != null)
             {
                 _waveProgressFill.fillAmount = GameEconomy.WaveCount <= 0
-                    ? 0f : (float)(waveIndex + 1) / GameEconomy.WaveCount;
+                    ? 0f : (float)position / total;
             }
         }
 
@@ -326,7 +334,7 @@ namespace Game.UI
             {
                 lastHp=enemy.CurrentHealth;
                 seen=enemy;
-                _waveText.text=$"{boss.Name}   /   {boss.PhaseLabel}     {lastHp} / {enemy.Config.MaxHealth}";
+                _waveText.text=$"{boss.Name}   /   {boss.PhaseLabel}     {lastHp} / {enemy.MaxHealth}";
                 _waveText.color=boss.Phase>1?Flame:Color.white;
                 _waveProgressFill.color=Flame;
                 _waveProgressFill.fillAmount=enemy.HealthRatio;
@@ -409,7 +417,7 @@ namespace Game.UI
                 nextInfo=Time.unscaledTime+.1f;
                 if(!fightingBoss)
                 {
-                    if(w.Preparation>0)_waveText.text=$"布防  {Mathf.CeilToInt(w.Preparation)} 秒    G 提前开波  +{Mathf.Min(20,Mathf.CeilToInt(w.Preparation*2))}";
+                    if(w.Preparation>0)_waveText.text=$"{(w.Challenge?"一命挑战    ":w.Endless?"无尽    ":"")}布防  {Mathf.CeilToInt(w.Preparation)} 秒    G 提前开波  +{Mathf.Min(20,Mathf.CeilToInt(w.Preparation*2))}";
                     else if(w.WaveActive)
                     {
                         int alive=w.AliveEnemyCount, pending=w.PendingEnemyCount;
@@ -438,7 +446,7 @@ namespace Game.UI
             var line=bar.ChoiceLines[index];
             if(line.enabled==selected)return;
             line.enabled=selected;
-            button.image.color=selected?Color.Lerp(new Color32(26,26,32,255),line.color,.23f):new Color32(26,26,32,222);
+            button.image.color=selected?new Color(1,.88f,.56f):new Color(.82f,.82f,.91f,.95f);
         }
 
         void UpdateMelee(HeroController h)
@@ -502,7 +510,7 @@ namespace Game.UI
                 }
                 bool locked=p.Rank(i)==0;
                 float cd=h.Cooldown(i);
-                bar.Spells[i].image.color=locked?new Color32(11,17,27,155):new Color32(26,26,32,222);
+                bar.Spells[i].image.color=locked?new Color(.53f,.53f,.65f,.85f):Color.white;
                 bar.Captions[i].color=locked?new Color(.68f,.72f,.77f):Color.white;
                 int seconds=Mathf.CeilToInt(cd);
                 int state=locked?-2:seconds;
@@ -511,14 +519,14 @@ namespace Game.UI
                     lastSeconds[i]=state;
                     bar.Spells[i].interactable=true;
                     bar.Captions[i].text=seconds>0?seconds+" 秒":HeroProgress.Names[i];
-                    bar.ArtIcons[i].color=locked?new Color32(135,152,153,255):bar.ArtKeys[i].color;
+                    bar.ArtIcons[i].color=locked?new Color32(135,152,153,255):Color.white;
                     bar.ArtKeys[i].text=locked?"未学":HeroProgress.Keys[i].ToString();
                     bar.ArtKeys[i].fontSize=locked?17:23;
                     bar.Bars[i].enabled=!locked && seconds>0;
-                    if(!locked && seconds>0)bar.ArtIcons[i].color=bar.ArtKeys[i].color*.55f;
+                    if(!locked && seconds>0)bar.ArtIcons[i].color=new Color(.55f,.55f,.55f);
                     bar.Captions[i].fontStyle=seconds>0?FontStyle.Bold:FontStyle.Normal;
                 }
-                bar.Bars[i].fillAmount=locked?0:1-cd/HeroProgress.Stats(h.Config,i,p.Rank(i)).Cooldown;
+                bar.Bars[i].fillAmount=locked?0:1-cd/h.SkillStats(i,p.Rank(i)).Cooldown;
             }
         }
 

@@ -4,7 +4,8 @@
   "references": [
     "EmberWatch.Core",
     "EmberWatch.Data",
-    "EmberWatch.Art"
+    "EmberWatch.Art",
+    "EmberWatch.Gameplay"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

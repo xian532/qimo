@@ -614,38 +614,42 @@ namespace Game.Boot
 
         private void BuildUi()
         {
-            _canvas = UiBuilder.CreateCanvas("MainCanvas", 0);
-
-            _hud = UiBuilder.BuildHud(_canvas.transform, _font);
-            _relicPrompt = UiBuilder.BuildRelicPrompt(_hud.transform, _font);
-            _hudLayer=_hud.gameObject.AddComponent<Canvas>();
-            _hudClicks=_hud.gameObject.AddComponent<GraphicRaycaster>();
-            _actionHud = UiBuilder.BuildActionHud(_hud.transform,_font,out _focusLabel,out _lockMark);
-            _buildTools = _hud.transform.Find("BuildTools").gameObject;
-            _viewCamera = Camera.main;
-            _hud.gameObject.SetActive(false);
-
-            // HUD 的建造/升级/技能按钮回调在此挂接（BuildHud 内部已完成视图绑定）
-            _book=UiBuilder.BuildBook(_canvas.transform,_font,ToggleBook,()=>PlaySfx("sfx_ui_click"));
-            _boonPanel=UiBuilder.BuildBoons(_canvas.transform,_font,ChooseBoon);
+            var ui=FindObjectOfType<SceneCanvas>(true);
+            // 保留没有场景 UI 的旧关卡入口。
+            if(!ui)ui=SceneCanvas.Create(_levels,_font);
+            ui.gameObject.SetActive(true);
+            ui.Connect(ToggleBook,()=>PlaySfx("sfx_ui_click"),ChooseBoon);
+            _canvas=ui.GetComponent<Canvas>();
+            _hud=ui.hud;
+            _relicPrompt=ui.relic;
+            _hudLayer=_hud.GetComponent<Canvas>();
+            _hudClicks=_hud.GetComponent<GraphicRaycaster>();
+            _actionHud=ui.action;
+            _focusLabel=ui.focus;
+            _lockMark=ui.marker;
+            _buildTools=ui.tools;
+            _viewCamera=Camera.main;
+            _book=ui.book;
+            _boonPanel=ui.draft;
             WireHudButtons();
-
-            _startScreen = UiBuilder.BuildStartScreen(_canvas.transform, _font, _levels);
+            _startScreen=ui.menu;
             _startScreen.OnLevelRequested += OnLevelSelected;
             _startScreen.OnStartRequested += OnStartRequested;
             _startScreen.OnTrialRequested += StartTrial;
+            _startScreen.OnDefenseRequested += StartDefense;
             WireSaveSlots();
 
-            _endScreen = UiBuilder.BuildEndScreen(_canvas.transform, _font);
+            _endScreen=ui.result;
             _endScreen.OnRestartRequested += RestartLevel;
             _endScreen.OnNextRequested += NextLevel;
             _endScreen.OnMenuRequested += ReturnToMenu;
 
-            _pausePanel = UiBuilder.BuildPauseScreen(_canvas.transform, _font,
-                out _pauseResumeButton, out _pauseRestartButton);
+            _pausePanel=ui.pause;
+            _pauseResumeButton=ui.resume;
+            _pauseRestartButton=ui.restart;
             _pauseResumeButton.onClick.AddListener(TogglePause);
             _pauseRestartButton.onClick.AddListener(RestartLevel);
-            _pausePanel.transform.Find("Return").GetComponent<Button>().onClick.AddListener(ReturnToMenu);
+            ui.back.onClick.AddListener(ReturnToMenu);
         }
 
         // ------------------------------------------------------------------
@@ -815,6 +819,7 @@ namespace Game.Boot
             GameEconomy.WaveCount = level.WaveCount;
 
             _trial=false;
+            _mode=DefenseMode.Campaign;
             _duelist=null;
             if (_hero.Progress != null && !_hero.Progress.InTrial) _campaign = _hero.Progress;
             _hero.Initialize(_heroConfig, _campaign);
@@ -865,6 +870,18 @@ namespace Game.Boot
         {
             for (int i = 0; i < _levels.Length; ++i)
                 if (_levels[i]) _startScreen.SetRecord(i, _campaign.BestStars(_levels[i].LevelId));
+            string id=_levels[_levelIndex].LevelId;
+            _startScreen.SetDefenseRecords(_campaign.BestEndless(id),_campaign.ChallengeWon(id));
+        }
+
+        DefenseMode _mode;
+        int _previousBest;
+        void StartDefense(DefenseMode mode)
+        {
+            if(_battleStarted)return;
+            _mode=mode;
+            _previousBest=_campaign.BestEndless(_levels[_levelIndex].LevelId);
+            OnStartRequested();
         }
 
         bool _trial;
@@ -1169,7 +1186,12 @@ namespace Game.Boot
                     LockOn(_duelist);
                     _hud.SetInteractionHint("");
                 }
-                else _world.Waves.BeginLevel();
+                else
+                {
+                    _world.Waves.BeginLevel(_mode);
+                    if(_mode==DefenseMode.Endless)_hud.SetInteractionHint($"每 {_world.Waves.WaveCount} 波迎战首领    ·    历史最佳  {_previousBest} 波");
+                    if(_mode==DefenseMode.Challenge)_hud.SetInteractionHint("极限强度    ·    英雄阵亡或基地失守即挑战失败");
+                }
             }
             if (!Application.isFocused) SetBattleFocus(false);
         }
@@ -1199,8 +1221,10 @@ namespace Game.Boot
         private void BeginDraft()
         {
             if(_trial || !_battleStarted || _battleFinished)return;
-            int wave=_world.Waves.CurrentWaveIndex;
-            if(wave+1>=_world.Waves.WaveCount || wave!=_hero.Boons.Picks || !_hero.Boons.Draw())return;
+            var waves=_world.Waves;
+            int wave=waves.CurrentWaveIndex;
+            if(waves.Endless)_hero.Progress.RecordDefense(waves.Level.LevelId,_mode,waves.ClearedWaves);
+            if((!waves.Endless && wave+1>=waves.WaveCount) || wave!=_hero.Boons.Picks || !_hero.Boons.Draw())return;
             _draftSpeed=Time.timeScale>0 ? Time.timeScale : 1f;
             Time.timeScale=0;
             _hudLayer.enabled=false;
@@ -1214,7 +1238,7 @@ namespace Game.Boot
             _draftFrame=Time.frameCount;
             UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null);
             var waves=_world.Waves;
-            _boonPanel.Show(_hero.Boons,waves.CurrentWaveIndex+1,waves.WaveCount,waves.NextWaveNotice);
+            _boonPanel.Show(_hero.Boons,waves.ClearedWaves,waves.WaveCount,waves.NextWaveNotice,waves);
         }
 
         private void ChooseBoon(int slot)
@@ -1224,7 +1248,8 @@ namespace Game.Boot
             var run=_hero.Boons;
             int id=run.Pick(slot);
             if(id<0)return;
-            bool unlock=run.SchoolRank(id/4)==2;
+            ref readonly var item=ref BoonCatalog.Get(id);
+            bool unlock=run.SchoolRank(item.School)==2;
             if(unlock)foreach(var tower in TowerRegistry.All)
             {
                 if(!tower || !tower.IsAlive || tower.Evolved)continue;
@@ -1237,10 +1262,14 @@ namespace Game.Boot
             Time.timeScale=_draftSpeed;
             SyncBookInput();
             _audio?.ResumeAll();
-            PlaySfx(unlock?"sfx_evolve":"sfx_boon");
-            string tip=unlock?$"已解锁{BoonPanel.Evolutions[id/4]}    ·    升至三级自动进化":"K 查看本关强化";
-            _hud.SetInteractionHint($"获得  {BoonPanel.NameOf(id)}  Lv.{run.Rank(id)}     ·     {tip}");
-            Debug.Log($"[RunBoons] 第 {run.Picks} 次选择  {BoonPanel.NameOf(id)}  Lv.{run.Rank(id)}");
+            bool fused=run.Discovered!=Fusion.None;
+            _hero.ShowcaseBoon(id);
+            PlaySfx(unlock || fused?"sfx_evolve":"sfx_boon");
+            string tip=unlock?$"已解锁{BoonPanel.Evolutions[item.School]}    ·    三级自动进化":"K 查看本关强化";
+            string reward=$"{BoonPanel.Qualities[(int)item.Quality]}  {item.Name}  Lv.{run.Rank(id)}";
+            string discovery=BoonPanel.FusionText(run.Discovered,true);
+            _hud.SetInteractionHint(fused?$"发现融合  ·  {discovery}    /    {item.Name}":$"获得  {reward}     ·     {tip}");
+            Debug.Log($"[RunBoons] 第 {run.Picks} 次选择  {reward}  {discovery}");
         }
 
         private void FinishBattle(bool victory)
@@ -1249,7 +1278,10 @@ namespace Game.Boot
             if(_book.Visible)ToggleBook();
             _won = victory;
             var level = _levels[_levelIndex];
-            bool record = !_trial && victory && _hero.Progress.RecordVictory(level.LevelId, _leakedEnemies);
+            bool record = !_trial && _mode==DefenseMode.Campaign && victory && _hero.Progress.RecordVictory(level.LevelId, _leakedEnemies);
+            if(victory && _mode==DefenseMode.Challenge)
+                _hero.Progress.RecordDefense(level.LevelId,_mode,_world.Waves.ClearedWaves);
+            SaveCampaign();
             _hero.enabled = false;
             _battleFinished = true;
             _focusPaused = false;
@@ -1268,6 +1300,13 @@ namespace Game.Boot
             if (_endScreen != null)
             {
                 if(_trial)_endScreen.ShowTrial(victory,_hero,Time.time-_battleStartTime);
+                else if(_mode!=DefenseMode.Campaign)
+                {
+                    RefreshRecords();
+                    _endScreen.ShowDefense(_world.Waves,victory,_hero.IsDead,_previousBest,_hero.Progress.BestEndless(level.LevelId),
+                        _killedEnemies,_leakedEnemies,Time.time-_battleStartTime,_built,_upgraded,_hero.Progress.SessionEarned-_earnedAtStart,
+                        BoonPanel.InventoryText(_hero.Boons));
+                }
                 else
                 {
                     RefreshRecords();
@@ -1283,7 +1322,7 @@ namespace Game.Boot
 
         private void NextLevel()
         {
-            if (!_battleFinished || !_won || _trial || _levelIndex + 1 >= _levels.Length || !_levels[_levelIndex + 1]) return;
+            if (!_battleFinished || !_won || _trial || _mode!=DefenseMode.Campaign || _levelIndex + 1 >= _levels.Length || !_levels[_levelIndex + 1]) return;
             SetPaused(false);
             _endScreen.Hide();
             LoadLevel(_levelIndex + 1);
@@ -1295,9 +1334,11 @@ namespace Game.Boot
             SetPaused(false);
             if (_endScreen != null) _endScreen.Hide();
             bool again=_trial;
+            var mode=_mode;
             int selected = _startScreen.SelectedLevel;
             LoadLevel(_levelIndex);
             if(again){ _startScreen.SelectLevel(selected, false); StartTrial(); return; }
+            if(mode!=DefenseMode.Campaign){StartDefense(mode);return;}
             if (_hud != null) _hud.gameObject.SetActive(true);
             OnStartRequested();
         }
@@ -1638,8 +1679,8 @@ namespace Game.Boot
         {
             _hero.Progress.Save();
             var map = _world.Waves.Level;
-            bool brood = map.LevelId == "L2" && waveIndex >= 0 && waveIndex < map.Waves.Length && map.Waves[waveIndex].IsBoss;
-            bool twins = map.LevelId == "L3" && waveIndex >= 0 && waveIndex < map.Waves.Length && map.Waves[waveIndex].IsBoss;
+            bool brood = map.LevelId == "L2" && _world.Waves.IsBossWave(waveIndex);
+            bool twins = map.LevelId == "L3" && _world.Waves.IsBossWave(waveIndex);
             PlaySfx(brood ? "sfx_brood" : twins ? "sfx_caldera" : "sfx_enemy_spawn", .6f);
         }
         private void OnShardPickedUp(int goldValue)
@@ -1667,4 +1708,3 @@ namespace Game.Boot
         }
     }
 }
-

@@ -48,7 +48,26 @@ namespace Game.Gameplay
         public bool IsDead => _stateMachine.Is(EnemyState.Dead);
         public int CurrentHealth => Mathf.CeilToInt(_health);
         public bool IsElite {get; private set;}
-        public int MaxHealth => _config ? _config.MaxHealth*(IsElite?2:1) : 1;
+        public int MaxHealth {get;private set;}=1;
+        public bool IsRaider {get;private set;}
+        public bool RaiderShield => IsRaider && raiderArmor>0;
+        float marchSpeed,attackPower;
+        internal float AttackPower => attackPower;
+        int raiderArmor;
+        Transform raiderMark;
+        void SetRaider(bool active)
+        {
+            IsRaider=active;
+            raiderArmor=0;
+            if(active && !raiderMark)
+            {
+                raiderMark=EmberForge.Root(transform,"Raider",Vector3.up*1.95f);
+                for(int i=0;i<2;i++)
+                    for(int side=-1;side<=1;side+=2)
+                        EmberForge.Part(raiderMark,side*.13f,.24f*i,0,.065f,.37f,0,0xFF5131,4,side*48);
+            }
+            if(raiderMark)raiderMark.gameObject.SetActive(active);
+        }
         Transform crown;
         void SetElite(bool active)
         {
@@ -132,8 +151,9 @@ namespace Game.Gameplay
             if(!Burning)flames.gameObject.SetActive(false);
             if(damage>0)TakeDamage(damage,transform.position);
         }
-        public bool FrostFractured => _slowRemaining>0 && _config && _config.EnemyId=="brute";
-        public float Armor => _config != null ? _config.Armor * (FrostFractured ? .5f : 1f) : 0f;
+        public bool Slowed => _slowRemaining>0;
+        public bool FrostFractured => Slowed && _config && _config.EnemyId=="brute";
+        public float Armor => _config ? _config.Armor*(FrostFractured ? .5f : 1f)+raiderArmor : 0f;
 
         void ClearSlow()
         {
@@ -143,7 +163,8 @@ namespace Game.Gameplay
         }
         public float HealthRatio => _config != null ? Mathf.Clamp01(_health / MaxHealth) : 0f;
 
-        public void Initialize(EnemyConfig config, Vector3[] pathPoints, HeroController hero, bool elite=false, BossForm form=BossForm.Lord, EnemyActor summoner=null)
+        public void Initialize(EnemyConfig config, Vector3[] pathPoints, HeroController hero, bool elite=false, BossForm form=BossForm.Lord, EnemyActor summoner=null,
+            WavePressure pressure=default,bool raider=false)
         {
             SpawnVersion++;
             ClearSlow();
@@ -157,6 +178,14 @@ namespace Game.Gameplay
             _escaped = false;
             _fleeTimer = 0f;
             SetElite(elite && config && config.EnemyId!="boss");
+            SetRaider(raider && pressure.Raiders && config && config.EnemyId=="runner");
+            // 从基础值重新算，避免同一池对象继承前一波加成。试炼使用零加成。
+            MaxHealth=config ? Mathf.RoundToInt(config.MaxHealth*(1+pressure.Health*.01f)) : 1;
+            if(IsRaider)MaxHealth=Mathf.RoundToInt(MaxHealth*pressure.RaiderHealth);
+            else if(IsElite)MaxHealth*=2;
+            raiderArmor=IsRaider?pressure.RaiderArmor:0;
+            marchSpeed=config ? config.MoveSpeed*(1+pressure.Speed*.01f)*(IsRaider?1.35f:1f) : 0;
+            attackPower=config ? config.AttackDamage*(1+pressure.Attack*.01f) : 0;
             _health = MaxHealth;
             _pathIndex = 0;
             _stateMachine.Reset(EnemyState.Patrol);
@@ -209,7 +238,8 @@ namespace Game.Gameplay
         {
             _impactVelocity = Vector3.zero;
             // 池取出时强制重置，避免上一条命的残留（血量、路径索引、减速）
-            _health = _config != null ? _config.MaxHealth : 1f;
+            MaxHealth=_config ? _config.MaxHealth : 1;
+            _health=MaxHealth;
             _pathIndex = 0;
             _attackCooldown = 0f;
             _facingHero = false;
@@ -231,6 +261,7 @@ namespace Game.Gameplay
             Summoner = null;
             SpawnVersion++;
             SetElite(false);
+            SetRaider(false);
             ClearSlow();
             ClearBurn();
             _impactVelocity = Vector3.zero;
@@ -307,6 +338,9 @@ namespace Game.Gameplay
         {
             if (_stateMachine.Is(EnemyState.Dead)) return;
 
+            // 红色双箭标记的突袭兵不追击、不逃跑，仍受减速、击退和所有伤害。
+            if(IsRaider)return;
+
             // A wounded runner evades once, then commits to the remaining route.
             // Do not alternate between the overlapping escape and aggro radii.
             if (_escaped)
@@ -370,7 +404,7 @@ namespace Game.Gameplay
             if (_pathPoints.Length == 0) return;
 
             Vector3 target = _pathPoints[Mathf.Min(_pathIndex, _pathPoints.Length - 1)];
-            MoveTowards(target, _config.MoveSpeed);
+            MoveTowards(target, marchSpeed);
 
             if (HasReached(target))
             {
@@ -407,14 +441,14 @@ namespace Game.Gameplay
                 _stateMachine.TryChange(EnemyState.Attacking);
                 return;
             }
-            MoveTowards(heroPosition, Boss!=null && Boss.Trial ? 2.7f : _config.MoveSpeed);
+            MoveTowards(heroPosition, Boss!=null && Boss.Trial ? 2.7f : marchSpeed);
         }
 
         private void UpdateFleeing()
         {
             float duration = Mathf.Min(Time.deltaTime, _fleeTimer);
             _fleeTimer -= duration;
-            Vector3 next = transform.position + _escapeHeading * (_config.MoveSpeed * 1.2f * _slowFactor * duration);
+            Vector3 next = transform.position + _escapeHeading * (marchSpeed * 1.2f * _slowFactor * duration);
             if (GameEconomy.Waves)
             {
                 float limit = GameEconomy.Waves.Level.GroundSize * .5f - .6f;
@@ -463,7 +497,7 @@ namespace Game.Gameplay
 
             // 守望光环：英雄在附近时攻击力下降
             float reduction = _hero != null ? _hero.GetAuraAttackReduction(transform.position) : 0f;
-            int damage = DamageResolver.Resolve(_config.AttackDamage, 1f - reduction, 0f, IsElite?1.5f:1f, 0f);
+            int damage = DamageResolver.Resolve(attackPower, 1f - reduction, 0f, IsElite?1.5f:1f, 0f);
 
             if (tower != null && tower.IsAlive)
             {
@@ -503,6 +537,14 @@ namespace Game.Gameplay
         public void ApplySlow(float percent, float duration)
         {
             if (IsDead || !isActiveAndEnabled || duration<=0 || percent<=0) return;
+            // 突袭兵第一次被减速时破甲，失去冲锋加速和双箭标记。本次生命内不再恢复。
+            if(RaiderShield)
+            {
+                raiderArmor=0;
+                marchSpeed/=1.35f;
+                if(raiderMark)raiderMark.gameObject.SetActive(false);
+                GameEvents.RaiseIceEffect(transform.position,2f);
+            }
             // 减速不叠加，刷新取最强
             if (percent < 1f - _slowFactor - 0.0001f && _slowRemaining > 0f) return;
             _slowFactor = 1f - Mathf.Clamp(percent, 0f, 0.9f);
@@ -524,6 +566,7 @@ namespace Game.Gameplay
         {
             if (IsDead || amount <= 0) return;
 
+            if (_hero) amount=_hero.Combat.Incoming(this,amount);
             if (Boss != null && Boss.CoreOpen) amount = Mathf.RoundToInt(amount * 1.3f);
             _health -= amount;
             if (_sculpt && _health > 0) _sculpt.Recoil(sourcePosition);
@@ -556,7 +599,7 @@ namespace Game.Gameplay
                 }
             }
 
-            if (_hero) _hero.Combat.OnKill(transform.position);
+            if (_hero) _hero.Combat.OnKill(transform.position,_hero);
             var pool = EnemyPoolRegistry.GetPool();
             if (pool != null) pool.Release(this);
             else Destroy(gameObject);

@@ -5,17 +5,20 @@ using UnityEngine.UI;
 namespace Game.UI
 {
     /// <summary>
-    /// 设置界面里的多存档位管理：展示每个存档位的名称、进度与最近保存时间，
+    /// 主菜单的多存档位管理：展示每个存档位的名称、进度与最近保存时间，
     /// 并把玩家的「新建 / 切换 / 覆盖 / 删除」点击转交给引导层执行。
     /// 面板自身不改任何存档数据，也不会自动切换存档——切换只发生在玩家点击「切换」之后。
     /// </summary>
     // @trace SAVE-001, SAVE-002, SAVE-003, SAVE-004
     public sealed class SaveSlotPanel : MonoBehaviour
     {
+        [System.Serializable]
         public sealed class Row
         {
             public GameObject Root;
             public GameObject Badge;
+            public Image Frame,Emblem;
+            public Sprite Normal,Current,Empty;
             public Text Name;
             public Text Info;
             public Button Switch;
@@ -26,6 +29,7 @@ namespace Game.UI
             public Text DeleteLabel;
         }
 
+        [System.Serializable]
         public sealed class Refs
         {
             public Row[] Rows;
@@ -111,6 +115,8 @@ namespace Game.UI
                 bool occupied = slot != null && slot.occupied;
                 bool active = occupied && SaveSlots.IsActive(number);
 
+                if(row.Frame)row.Frame.sprite=active?row.Current:occupied?row.Normal:row.Empty;
+                if(row.Emblem)row.Emblem.color=occupied?Color.white:new Color(.65f,.69f,.8f,.67f);
                 if (row.Badge != null) row.Badge.SetActive(active);
 
                 if (occupied)
@@ -126,7 +132,7 @@ namespace Game.UI
 
                 if (row.Switch != null)
                 {
-                    row.Switch.gameObject.SetActive(occupied);
+                    row.Switch.gameObject.SetActive(occupied && !active);
                     row.Switch.interactable = occupied && !active;
                 }
                 if (row.Overwrite != null) row.Overwrite.gameObject.SetActive(occupied);
@@ -157,7 +163,7 @@ namespace Game.UI
             var summary = HeroProgress.Peek(slot.key);
             if (!summary.Exists) return "新存档 · 尚未保存";
             return $"等级 {summary.Level} · 经验 {summary.XP} · 通关 {summary.Cleared} 关 · ★{summary.Stars}"
-                 + $"\n最近保存 {SaveSlots.FormatTime(slot.savedAtTicks)}";
+                 + $"    最近保存 {SaveSlots.FormatTime(slot.savedAtTicks)}";
         }
 
         private bool IsPending(string action, int number) =>

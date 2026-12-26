@@ -29,10 +29,10 @@ namespace Game.UI
             _root = new GameObject("HealthBar");
             _root.transform.SetParent(transform, false);
 
-            var background = CreateQuad(_root.transform, "Background", new Color(0.1f, 0.09f, 0.13f, 0.85f));
+            var background = CreateQuad(_root.transform, "Background", new Color(0.34f, 0.21f, 0.12f, 0.94f));
             background.transform.localScale = new Vector3(_width, 0.1f, 1f);
 
-            var fillObject = CreateQuad(_root.transform, "Fill", new Color(0.85f, 0.26f, 0.18f));
+            var fillObject = CreateQuad(_root.transform, "Fill", new Color(1f, 0.31f, 0.13f));
             fillObject.transform.localScale = new Vector3(_width * 0.96f, 0.075f, 1f);
             _fill = fillObject.transform;
 

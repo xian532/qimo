@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Game.Art;
 using Game.Core;
+using Game.Gameplay;
 using UnityEngine;
 using static UnityEngine.Mathf;
 
@@ -66,6 +67,8 @@ namespace Game.Presentation
             GameEvents.CombatCue+=Cue;
             GameEvents.SplashEffect+=Splash;
             GameEvents.IceEffect+=Chill;
+            RogueEffect.Played+=Upgrade;
+            RogueEffect.Cleared+=ClearUpgrades;
         }
         void OnDisable()
         {
@@ -79,6 +82,9 @@ namespace Game.Presentation
             GameEvents.CombatCue-=Cue;
             GameEvents.SplashEffect-=Splash;
             GameEvents.IceEffect-=Chill;
+            RogueEffect.Played-=Upgrade;
+            RogueEffect.Cleared-=ClearUpgrades;
+            ClearUpgrades();
             if(display)display.enabled=false;
             System.Array.Clear(slots,0,slots.Length);
         }
@@ -102,7 +108,7 @@ namespace Game.Presentation
                 case "blast": Emit(Kind.Burst,point+Vector3.up*.27f,1.35f,.48f);break;
                 case "cannon": Emit(Kind.Flash,point,.74f,.17f);break;
                 case "ignite": Emit(Kind.Ember,point+Vector3.up*.52f,.61f,.41f);break;
-                case "arc": Emit(Kind.Arc,point,.65f,.2f);break;
+                case "arc": break;
                 case "hurt": Emit(Kind.Hurt,point+Vector3.up,.62f,.23f,true);break;
             }
         }
@@ -126,11 +132,31 @@ namespace Game.Presentation
                 if(age>=1){s.life=0;continue;}
                 if(s.kind<=Kind.Block)Contact(s,age);
                 else if(s.kind==Kind.Shock || s.kind==Kind.Frost)Ground(s,age);
+                else if(s.kind==Kind.Arc)
+                {
+                    Vector3 direction=s.forward;
+                    if(direction.sqrMagnitude>.001f)
+                    {
+                        Vector3 normal=Vector3.Cross(direction,eye-s.point).normalized;
+                        float fade=1-age;
+                        var last=s.point;
+                        for(int j=1;j<=7;j++)
+                        {
+                            float u=j/7f;
+                            var next=s.point+direction*u+normal*(.17f*Mathf.Sin(j*3.67f+Time.time*33)*(1-u));
+                            Stroke(last,next,normal*(.041f*fade),j%2==0?Ice:Arc,fade);
+                            last=next;
+                        }
+                        Glow(s.point+direction*.84f,right*.19f,up*.22f,Ice,fade);
+                    }
+                    else Plume(s,age);
+                }
                 else Plume(s,age);
             }
             DrawImpacts(now);
             DrawAccents(now);
             DrawPulses(now);
+            DrawUpgrades(now);
             if(display.enabled!=(v.Count>0))display.enabled=v.Count>0;
             if(v.Count==0)return;
             mesh.Clear();

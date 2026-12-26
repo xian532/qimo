@@ -7,7 +7,7 @@ namespace Game.Art
 {
     // Mounted below the controller. All targets and bind offsets are in the warden's model space.
     [DefaultExecutionOrder(80)]
-    public sealed class DawnGuard : MonoBehaviour
+    public sealed partial class DawnGuard : MonoBehaviour
     {
         static readonly int[] Swatches = {
             0x111726,0x1D293F,0x314669,0x58718D,0xACC8D2,0x073E59,0x126580,0x218BA1,
@@ -28,11 +28,12 @@ namespace Game.Art
         sealed class Joint
         {
             public Transform bone;
-            public Vector3 pivot;
+            public Vector3 pivot, localBind;
             public Quaternion bind;
             public Joint(Transform root,Transform t)
             {
                 bone=t;
+                localBind=t.localPosition;
                 pivot=root.InverseTransformPoint(t.position);
                 bind=Quaternion.Inverse(root.rotation)*t.rotation;
             }
@@ -52,6 +53,7 @@ namespace Game.Art
             var model=Instantiate(prefab ? prefab : Resources.Load<GameObject>("DawnGuard/DawnGuard"),transform,false);
             var controller=model ? model.GetComponent<Animator>() : null;
             if(controller)controller.enabled=false;
+            if(prefab)knightModel=model;
             var skin=model ? model.GetComponentInChildren<SkinnedMeshRenderer>(true) : null;
             if(!BindRig(aegis,sunblade,skin))
             {
@@ -142,12 +144,15 @@ namespace Game.Art
         void OnDisable(){GameEvents.CombatCue-=Cue;}
         void Cue(string id,Vector3 position)
         {
-            if(id=="hurt" && !vista)hurt=1;
+            if(vista || fallen)return;
+            if(id=="hurt")hurt=1;
+            if(id=="parry" || id=="guard")impact=id=="parry"?1:.55f;
         }
 
         public void Ready()
         {
             if(!bound)return;
+            ResetMotion();
             strike=0;
             guard=false;
             phase=moving=crouch=weight=cut=hurt=impact=0;
@@ -158,7 +163,8 @@ namespace Game.Art
             shield.localScale=Vector3.one;
             if(!mark)mark=transform.Find("Bearing");
             if(!mark)mark=MakeCompass();
-            Pose(0);
+            if(HasCombatMotion)CombatPose(0,0);
+            else Pose(0);
         }
 
         public void Stance(int stage,float force,float swing,bool blocking,float recoil)
@@ -172,7 +178,7 @@ namespace Game.Art
 
         void LateUpdate()
         {
-            float dt=vista?Time.unscaledDeltaTime:Time.deltaTime;
+            float dt=vista || finishFall?Time.unscaledDeltaTime:Time.deltaTime;
             if(!bound || dt<=0)return;
             var delta=transform.position-last;
             last=transform.position;
@@ -187,12 +193,13 @@ namespace Game.Art
                 if(stride.sqrMagnitude<.02f)stride=heading;
                 stride.Normalize();
                 // One stance lasts 0.56 m. The raised foot returns along a smooth arc.
-                phase=Repeat(phase+Min(.19f,travel/1.76f),1);
+                if(!HasCombatMotion)phase=Repeat(phase+Min(.19f,travel/1.76f),1);
             }
             moving=MoveTowards(moving,Clamp01(travel/(dt*2.7f)),dt*9);
             crouch=MoveTowards(crouch,guard?1:0,dt*10);
             hurt=Max(0,hurt-dt*4.6f);
-            Pose(vista?Time.unscaledTime:Time.time);
+            if(HasCombatMotion)CombatPose(dt,travel);
+            else Pose(vista?Time.unscaledTime:Time.time);
         }
 
         void Turn(Joint j,Quaternion delta) => j.bone.rotation=transform.rotation*delta*j.bind;

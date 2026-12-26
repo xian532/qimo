@@ -38,7 +38,7 @@ namespace Game.Gameplay
             _config.Kind==TowerConfig.TowerKind.Arrow ? 1 : 2;
         public bool Evolved {get; private set;}
         public int EvolutionHits {get; private set;}
-        int stormShots;
+        int stormShots,volleyShots;
         // BuildSlot 在 Initialize 之后才装配造型，首次升级或射击时再取引用。
         CitadelSculpt sculpt;
         CitadelSculpt Sculpt => sculpt ? sculpt : (sculpt=GetComponent<CitadelSculpt>());
@@ -76,7 +76,7 @@ namespace Game.Gameplay
             _level = 1;
             _focus = null;
             Evolved=false;
-            stormShots=EvolutionHits=0;
+            volleyShots=stormShots=EvolutionHits=0;
             if(sculpt) sculpt.SetRank(1,false);
             rallyUntil=0;
             if(rallyMark)rallyMark.gameObject.SetActive(false);
@@ -93,11 +93,18 @@ namespace Game.Gameplay
             _health = _maxHealth;
         }
 
+        internal void Repair(int amount)
+        {
+            if(IsAlive)_health=Mathf.Min(_maxHealth,_health+amount);
+        }
+
         /// <summary>敌人攻击塔时调用（M-11：进入塔射程即停下打塔）。耐久归零则塔被摧毁。</summary>
         public void TakeDamage(int amount)
         {
             if (!IsAlive) return;
 
+            var hero=GameEconomy.Hero;
+            if(amount>0 && hero)amount=Mathf.Max(1,amount-(int)hero.Combat.Proc(BoonId.Plating,transform.position));
             _health = Mathf.Max(0, _health - Mathf.Max(0, amount));
             if (_health > 0) return;
 
@@ -146,6 +153,8 @@ namespace Game.Gameplay
             if (target == null) return; // 无目标不空转
 
             _cooldown = _config.GetIntervalAtLevel(_level);
+            var hero=GameEconomy.Hero;
+            if(hero)_cooldown=hero.Combat.ShotInterval(this,_cooldown);
             Fire(target);
         }
 
@@ -164,7 +173,24 @@ namespace Game.Gameplay
         private EnemyActor SelectTarget()
         {
             var priority = FocusTarget;
-            return priority ? priority : EnemyRegistry.FindNearest(transform.position, _config.AttackRange);
+            if(priority)return priority;
+            if(_config.Kind==TowerConfig.TowerKind.Frost)
+            {
+                // 反击集火优先。其余时间，冰塔先破除射程内尚未被拦截的突袭兵护甲。
+                float best=_config.AttackRange*_config.AttackRange;
+                var active=EnemyRegistry.Active;
+                for(int i=0;i<active.Count;i++)
+                {
+                    var enemy=active[i];
+                    if(!enemy || enemy.IsDead || !enemy.RaiderShield)continue;
+                    float distance=(enemy.transform.position-transform.position).sqrMagnitude;
+                    if(distance>best)continue;
+                    best=distance;
+                    priority=enemy;
+                }
+                if(priority)return priority;
+            }
+            return EnemyRegistry.FindNearest(transform.position,_config.AttackRange);
         }
 
         public void ApplyCounterFocus(EnemyActor victim)
@@ -223,20 +249,18 @@ namespace Game.Gameplay
             float damage = _config.GetDamageAtLevel(_level);
             var hero=GameEconomy.Hero;
             var combat=hero ? hero.Combat : null;
-            if(combat!=null)damage+=combat.TowerBonus(this,hero);
-            if(_config.Kind==TowerConfig.TowerKind.Cannon && hero && hero.Boons.Rank(3)>0)
-                GameEvents.RaiseAccent(BattleAccent.Powder,_muzzle,_impact,hero.Boons.Rank(3));
-            int finalDamage = DamageResolver.Resolve(damage, 1f, 0f, 1f, target.Armor);
+            if(combat!=null)damage+=combat.TowerBonus(this,hero,_muzzle);
+            if(_config.Kind==TowerConfig.TowerKind.Cannon && hero && hero.Boons.Rank(BoonId.Powder)>0)
+                GameEvents.RaiseAccent(BattleAccent.Powder,_muzzle,_impact,hero.Boons.Rank(BoonId.Powder));
+            float slowDuration=_config.SlowDuration;
+            if(_config.SlowPercent>0 && combat!=null)slowDuration+=combat.Proc(BoonId.Winter,target.transform.position);
 
             if (_config.SplashRadius > 0f)
             {
                 var center=target.transform.position;
-                float radius=_config.SplashRadius;
-                if(Evolved)
-                {
-                    radius+=.75f;
-                    EvolutionHits++;
-                }
+                float radius=_config.SplashRadius+(Evolved?.75f:0);
+                if(combat!=null)radius=combat.Expand(BoonId.BlastRadius,center,radius);
+                if(Evolved)EvolutionHits++;
                 GameEvents.RaiseSplashEffect(center,radius);
                 GameEvents.RaiseCombatCue("blast",center);
                 EnemyRegistry.FindWithin(center,radius,_splashBuffer);
@@ -245,31 +269,61 @@ namespace Game.Gameplay
                     if(!enemy || enemy.IsDead)continue;
                     float distance = Vector3.Distance(enemy.transform.position,center);
                     int splashDamage = DamageResolver.ResolveSplash(
-                        damage, 1f, 0f, 1f, enemy.Armor, distance, radius, _config.SplashFallbackRatio);
-                    if(_config.Kind==TowerConfig.TowerKind.Cannon && combat!=null)splashDamage+=combat.OnShell(enemy);
+                        damage, 1f, 0f, 1f, combat?.TowerArmor(enemy)??enemy.Armor, distance, radius, _config.SplashFallbackRatio);
+                    if(combat!=null)
+                    {
+                        splashDamage+=combat.TowerImpact(enemy);
+                        if(_config.Kind==TowerConfig.TowerKind.Cannon)
+                        {
+                            splashDamage+=combat.OnShell(enemy);
+                            if(enemy==target)splashDamage+=(int)combat.Proc(BoonId.DirectHit,center);
+                        }
+                    }
                     enemy.TakeDamage(splashDamage, transform.position);
                 }
+                if(_config.Kind==TowerConfig.TowerKind.Cannon)combat?.ThunderShell(target);
             }
             else
             {
                 var center=target.transform.position;
+                if(target.RaiderShield && _config.Kind==TowerConfig.TowerKind.Frost)
+                    target.ApplySlow(.55f,slowDuration+1);
+                int finalDamage=DamageResolver.Resolve(damage,1f,0f,1f,combat?.TowerArmor(target)??target.Armor);
+                if(combat!=null)
+                {
+                    finalDamage+=combat.TowerImpact(target);
+                    if(_config.Kind==TowerConfig.TowerKind.Arrow)
+                    {
+                        if(combat.Boons.Rank(BoonId.Volley)>0 && ++volleyShots>=4)
+                        {
+                            volleyShots=0;
+                            finalDamage+=(int)combat.Proc(BoonId.Volley,center);
+                        }
+                        if(combat.Boons.Has(Fusion.StormGuard))
+                        {
+                            target.ApplySlow(.25f,1.5f);
+                            RogueEffect.Fuse(Fusion.StormGuard,center);
+                        }
+                    }
+                }
                 target.TakeDamage(finalDamage, transform.position);
                 if(_config.Kind==TowerConfig.TowerKind.Arrow)
                 {
-                    combat?.Chain(target,5);
+                    combat?.Chain(target,BoonId.ArcArrow);
                     if(Evolved && ++stormShots>=3)
                     {
                         stormShots=0;
                         if(combat!=null && combat.StormArrow(target))EvolutionHits++;
                     }
                 }
+                if(_config.Kind==TowerConfig.TowerKind.Frost)combat?.Chain(target,BoonId.IceArc);
                 if(Evolved && _config.Kind==TowerConfig.TowerKind.Frost)
                 {
                     // 主目标即使阵亡，霜场仍留在命中位置。减速沿用防御破碎和取强规则。
                     EvolutionHits++;
                     GameEvents.RaiseIceEffect(center,3f/.35f);
                     EnemyRegistry.FindWithin(center,3f,_splashBuffer);
-                    foreach(var enemy in _splashBuffer)enemy.ApplySlow(.4f,1.5f);
+                    foreach(var enemy in _splashBuffer)enemy.ApplySlow(.4f,slowDuration);
                     return;
                 }
             }
@@ -277,7 +331,7 @@ namespace Game.Gameplay
             if (_config.SlowPercent > 0f)
             {
                 GameEvents.RaiseIceEffect(target.transform.position, 2f);
-                target.ApplySlow(_config.SlowPercent, _config.SlowDuration);
+                target.ApplySlow(_config.SlowPercent,slowDuration);
             }
         }
 

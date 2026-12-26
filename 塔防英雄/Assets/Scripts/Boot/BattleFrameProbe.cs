@@ -72,13 +72,12 @@ namespace Game.Boot
             if (tailFrames < -1) throw new ArgumentOutOfRangeException(nameof(tailFrames));
             if (Current && Current.Recording) throw new InvalidOperationException("A capture is already running.");
             var host = FindObjectOfType<GameBootstrap>();
-            var canvas = GameObject.Find("MainCanvas");
+            var canvas = FindObjectOfType<SceneCanvas>();
             if (!host || !canvas) throw new InvalidOperationException("Wait for the Main scene UI.");
-            var panel = canvas.transform.Find("SkillBook");
-            var bookCanvas = panel ? panel.GetComponent<Canvas>() : null;
-            var pausePanel = canvas.transform.Find("PauseScreen");
-            var resultPanel = canvas.transform.Find("EndScreen");
-            var menuPanel = canvas.transform.Find("StartScreen");
+            var bookCanvas = canvas.book.Root.GetComponent<Canvas>();
+            var pausePanel = canvas.pause.transform;
+            var resultPanel = canvas.result.transform;
+            var menuPanel = canvas.menu.transform;
             if (!bookCanvas || !pausePanel || !resultPanel || !menuPanel)
                 throw new InvalidOperationException("MainCanvas is incomplete.");
             if (!Current) Current = new GameObject("BattleFrameProbe", typeof(BattleFrameProbe)).GetComponent<BattleFrameProbe>();
@@ -370,4 +369,3 @@ namespace Game.Boot
     }
 }
 #endif
-

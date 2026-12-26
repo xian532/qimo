@@ -5,6 +5,7 @@ using System.Collections.Generic;
 
 namespace Game.Gameplay
 {
+    [DefaultExecutionOrder(100)] // Read the blade after DawnGuard has posed the hand.
     public sealed class SpikeLine : MonoBehaviour
     {
         sealed class Plate
@@ -60,19 +61,13 @@ namespace Game.Gameplay
             GameEvents.MeleeSwing-=Slash;
             if(edge){edge.emitting=false;edge.Clear();}
             swingDuration=shieldImpact=0;
-            if(armor) armor.Ready();
+            if(armor && hero && !hero.IsDead) armor.Ready();
         }
         void Slash(Vector3 pos, Vector3 dir, int stage)
         {
             if(!hero || hero.IsDead || !sword)return;
             strike=stage;
             contact=pos;
-            // 以实时命中点倒推握柄。近身收肘，远处反击由剑气衔接，不改索敌与伤害。
-            Vector3 local=sword.parent.InverseTransformPoint(pos);
-            Vector3 axis=Quaternion.Euler(HitPitch(stage),HitYaw(stage),0)*Vector3.up;
-            float depth=Mathf.Clamp(local.z*(stage==4?.59f:.48f),.16f,stage==4?.85f:.73f);
-            float along=Mathf.Clamp((local.z-depth)/axis.z,.08f,1.19f);
-            gripAtHit=new Vector3(-axis.x*along,local.y-axis.y*along,depth);
             seedTrail=true;
             if(edge)
             {
@@ -82,7 +77,19 @@ namespace Game.Gameplay
                 edge.startWidth=strike==4?.14f:strike==3?.15f:.096f;
             }
             swingStart=Time.time;
+            if(armor && armor.HasCombatMotion)
+            {
+                swingDuration=hero.RecoveryDuration;
+                armor.Swing(stage,swingDuration,edge);
+                return;
+            }
             swingDuration=strike==3?.49f:strike==4?.26f:.37f;
+            // 以实时命中点倒推握柄。近身收肘，远处反击由剑气衔接，不改索敌与伤害。
+            Vector3 local=sword.parent.InverseTransformPoint(pos);
+            Vector3 axis=Quaternion.Euler(HitPitch(stage),HitYaw(stage),0)*Vector3.up;
+            float depth=Mathf.Clamp(local.z*(stage==4?.59f:.48f),.16f,stage==4?.85f:.73f);
+            float along=Mathf.Clamp((local.z-depth)/axis.z,.08f,1.19f);
+            gripAtHit=new Vector3(-axis.x*along,local.y-axis.y*along,depth);
         }
         static float HitPitch(int stage) => stage==4?82:stage==3?87:stage==2?102:74;
         static float HitYaw(int stage) => stage==4?-16:stage==3?-31:stage==2?-24:-21;
@@ -146,6 +153,16 @@ namespace Game.Gameplay
             }
             bool thrust=strike==4, heavy=strike==3, rising=strike==2;
             float elapsed=Time.time-swingStart;
+            if(armor && armor.HasCombatMotion)
+            {
+                if(!edge)return;
+                edge.transform.position=sword.TransformPoint(Vector3.up*1.22f);
+                if(seedTrail && thrust && Vector3.Dot(contact-edge.transform.position,hero.transform.forward)>0)
+                    edge.AddPosition(contact);
+                seedTrail=false;
+                edge.emitting=!thrust && elapsed<swingDuration*(heavy?.31f:.23f);
+                return;
+            }
             float hold=heavy?.062f:thrust?.048f:.026f;
             float end=heavy?.215f:thrust?.105f:.158f;
             float cut=Mathf.SmoothStep(0,1,Mathf.InverseLerp(hold,end,elapsed));
@@ -185,7 +202,7 @@ namespace Game.Gameplay
         void Update()
         {
             if(!hero || Time.timeScale<=0)return;
-            if(shield){
+            if(shield && (!armor || !armor.HasCombatMotion)){
                 float t=1f-Mathf.Exp(-30f*Time.deltaTime);
                 shieldImpact=Mathf.Max(0f,shieldImpact-Time.deltaTime*4.8f);
                 float recoil=shieldImpact*Mathf.Sin((1f-shieldImpact)*Mathf.PI*2f);

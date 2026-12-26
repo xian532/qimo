@@ -35,6 +35,15 @@ namespace Game.Gameplay
             public int[] ranks={1,0,0,0};
             public int[] gear=new int[GearNames.Length];
             public Medal[] medals;
+            public DefenseRecord[] defenses;
+        }
+
+        [System.Serializable]
+        sealed class DefenseRecord
+        {
+            public string levelId;
+            public int endless;
+            public bool challenge;
         }
 
         [System.Serializable]
@@ -132,6 +141,33 @@ namespace Game.Gameplay
 
         // 自动试玩使用独立内存记录，保留经验与升级逻辑，既不加载也不覆写战役。
         public static HeroProgress Simulation() => new HeroProgress(new Record(), false);
+
+        DefenseRecord Defense(string id)
+        {
+            if(data.defenses!=null)
+                foreach(var entry in data.defenses)
+                    if(entry!=null && entry.levelId==id)return entry;
+            return null;
+        }
+        public int BestEndless(string id) => Defense(id)?.endless ?? 0;
+        public bool ChallengeWon(string id) => Defense(id)?.challenge ?? false;
+
+        // 独立于战役奖章，存档摘要仍只统计战役通关。
+        public void RecordDefense(string id,DefenseMode mode,int cleared)
+        {
+            if(InTrial || string.IsNullOrEmpty(id) || cleared<=0 || mode==DefenseMode.Campaign)return;
+            var entry=Defense(id);
+            if(entry==null)
+            {
+                entry=new DefenseRecord {levelId=id};
+                int count=data.defenses?.Length ?? 0;
+                System.Array.Resize(ref data.defenses,count+1);
+                data.defenses[count]=entry;
+            }
+            if(mode==DefenseMode.Endless && cleared>entry.endless){entry.endless=cleared;dirty=true;}
+            if(mode==DefenseMode.Challenge && !entry.challenge){entry.challenge=true;dirty=true;}
+            Save();
+        }
 
         public int BestStars(string levelId)
         {

@@ -23,32 +23,41 @@ namespace Game.Boot
         internal static Color Highlight=>Highlights[theme];
         internal static Color Surface=>Surfaces[theme];
         internal static Color Raised=>Color.Lerp(Surface,Highlight,.19f);
-        static readonly System.Collections.Generic.List<System.Action> repaint=new System.Collections.Generic.List<System.Action>();
-        static void Paint(Graphic item,System.Func<Color> color)
-        {
-            void Refresh(){if(item)item.color=color();}
-            repaint.Add(Refresh);
-            Refresh();
-        }
+        static void AccentTarget(Graphic g)=>g.GetComponentInParent<SceneCanvas>(true).accents.Add(g);
 
-        static void ThemePicker(Transform root,Font font,Vector2 left)
+        internal static void ConnectSettings(SceneCanvas ui)
         {
-            var caption=CreateText(root,"Palette","配色",22,TextAnchor.MiddleLeft,TextLight,font);
-            Place(caption,left,92,244,80,50);
-            for(int i=0;i<ThemeNames.Length;i++)
+            var refs=ui.main;
+            ui.settingsExit.onClick.AddListener(()=>refs.SettingsCloseButton.onClick.Invoke());
+            ui.savesExit.onClick.AddListener(()=>refs.SaveCloseButton.onClick.Invoke());
+            ui.guide.onClick.AddListener(()=>refs.SettingsCloseButton.onClick.Invoke());
+            ui.reset.onClick.AddListener(()=>{
+                PlayerPrefs.SetInt("EmberWatch.Tutorial.Seen.v1",0);
+                PlayerPrefs.Save();
+                ui.resetCaption.text="下次启动显示新手引导";
+            });
+            float MusicRead()=>AudioManager.Active?AudioManager.Active.MusicVolume:PlayerPrefs.GetFloat("EmberWatch.Audio.Music.v1",1f);
+            float SfxRead()=>AudioManager.Active?AudioManager.Active.SfxVolume:PlayerPrefs.GetFloat("EmberWatch.Audio.Sfx.v1",1f);
+            void MusicWrite(float v){if(AudioManager.Active)AudioManager.Active.SetMusicVolume(v);else{PlayerPrefs.SetFloat("EmberWatch.Audio.Music.v1",v);PlayerPrefs.Save();}}
+            void SfxWrite(float v){if(AudioManager.Active)AudioManager.Active.SetSfxVolume(v);else{PlayerPrefs.SetFloat("EmberWatch.Audio.Sfx.v1",v);PlayerPrefs.Save();}}
+            ConnectVolume(ui.music,ui.musicValue,MusicRead,MusicWrite);
+            ConnectVolume(ui.effects,ui.effectsValue,SfxRead,SfxWrite);
+            void Apply(int index)
+            {
+                theme=index;
+                foreach(var g in ui.accents)if(g)g.color=Highlight;
+                foreach(var g in ui.frames)if(g)g.color=theme==0?Color.white:Color.Lerp(Color.white,Highlight,.34f);
+                foreach(var g in ui.highlights)if(g)g.color=Color.Lerp(Color.white,Highlight,.22f);
+                for(int i=0;i<ui.shades.Count;i++)
+                    if(ui.shades[i])ui.shades[i].color=Color.Lerp(Color.black,Surface,.49f)*ui.shadeTints[i];
+                for(int i=0;i<ui.palettes.Length;i++)Skin(ui.palettes[i].image,i==index?"lit":"slate");
+            }
+            Apply(Mathf.Clamp(PlayerPrefs.GetInt(ThemeKey,0),0,ThemeNames.Length-1));
+            for(int i=0;i<ui.palettes.Length;i++)
             {
                 int slot=i;
-                var b=CreateButton(root,"Theme"+i,ThemeNames[i],font,Ink,Color.white,out var label);
-                Place(b,left,205+i*146,244,136,54);
-                Place(label,Vector2.one*.5f,13,0,103,48);
-                var dot=Slab(b.transform,Vector2.one*.5f,-47,0,13,13,Highlights[i]);
-                dot.transform.localRotation=Quaternion.Euler(0,0,45);
-                Paint(b.image,()=>theme==slot?Highlights[slot]:new Color32(45,45,53,232));
-                Paint(dot,()=>theme==slot?Ink:Highlights[slot]);
-                Paint(label,()=>theme==slot?Ink:Color.white);
-                b.onClick.AddListener(()=>{
-                    theme=slot;
-                    foreach(var refresh in repaint)refresh();
+                ui.palettes[i].onClick.AddListener(()=>{
+                    Apply(slot);
                     var hero=Game.Core.GameEconomy.Hero;
                     if(hero && hero.Progress!=null && !hero.Progress.IsTemporary)
                         PlayerPrefs.SetInt(ThemeKey,theme);
@@ -56,14 +65,32 @@ namespace Game.Boot
             }
         }
 
+        static void ThemePicker(Transform root,Font font,Vector2 left)
+        {
+            var caption=CreateText(root,"Palette","◆  配色",34,TextAnchor.MiddleLeft,TextLight,font);
+            Place(caption,left,-403,-58,246,50);
+            for(int i=0;i<ThemeNames.Length;i++)
+            {
+                var b=CreateButton(root,"Theme"+i,ThemeNames[i],font,Ink,Color.white,out var label);
+                Place(b,left,(i-1)*346,-140,322,78);
+                Place(label,Vector2.one*.5f,20,0,190,60);
+                var dot=Slab(b.transform,Vector2.one*.5f,-89,0,24,24,Highlights[i]);
+                dot.transform.localRotation=Quaternion.Euler(0,0,45);
+                label.fontSize=34;
+                root.GetComponentInParent<SceneCanvas>(true).palettes[i]=b;
+                Skin(b.image,i==theme?"lit":"slate");
+                dot.color=Highlights[i];
+                label.color=TextLight;
+            }
+        }
 
         private static readonly Color PanelColor = new Color(0.14f, 0.11f, 0.20f, 0.92f);
         private static readonly Color PanelSoft = new Color(0.14f, 0.11f, 0.20f, 0.72f);
         private static readonly Color Accent = new Color(0.91f, 0.51f, 0.23f);
         private static Color Teal => Highlight;
         private static readonly Color Danger = new Color(0.85f, 0.26f, 0.18f);
-        private static readonly Color TextLight = new Color(0.90f, 0.92f, 0.96f);
-        private static readonly Color TextDim = new Color(0.66f, 0.69f, 0.76f);
+        private static readonly Color TextLight = new Color(1f, .925f, .754f);
+        private static readonly Color TextDim = new Color(.84f, .775f, .715f);
 
         private static Sprite _whiteSprite;
 
@@ -87,7 +114,7 @@ namespace Game.Boot
         public static Font ResolveFont()
         {
             var font = Font.CreateDynamicFontFromOSFont(
-                new[] { "Microsoft YaHei", "微软雅黑", "SimHei", "SimSun", "Arial" }, 22);
+                new[] { "STZhongsong", "华文中宋", "KaiTi", "Microsoft YaHei", "微软雅黑", "SimHei", "SimSun", "Arial" }, 22);
             if (font != null) return font;
 
             var legacy = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -99,8 +126,7 @@ namespace Game.Boot
         public static Canvas CreateCanvas(string name, int sortingOrder)
         {
             var go = new GameObject(name, typeof(RectTransform));
-            repaint.Clear();
-            theme=Mathf.Clamp(PlayerPrefs.GetInt(ThemeKey,0),0,ThemeNames.Length-1);
+            theme=0;
             var canvas = go.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = sortingOrder;
@@ -161,10 +187,17 @@ namespace Game.Boot
             go.transform.SetParent(parent, false);
             var text = go.GetComponent<Text>();
             text.font = font;
+            if(fontSize>=22 && color.grayscale>.45f && name!="Label")
+            {
+                var depth=go.AddComponent<Shadow>();
+                depth.effectDistance=new Vector2(1,-2);
+                depth.effectColor=new Color32(27,10,9,211);
+            }
             text.text = content;
             text.fontSize = fontSize;
             text.alignment = anchor;
-            if(color==Highlight)Paint(text,()=>Highlight);else text.color = color;
+            text.color=color;
+            if(color==Highlight)AccentTarget(text);
             text.horizontalOverflow = HorizontalWrapMode.Overflow;
             text.verticalOverflow = VerticalWrapMode.Overflow;
             text.raycastTarget = false;
@@ -178,11 +211,11 @@ namespace Game.Boot
             go.transform.SetParent(parent, false);
 
             var image = go.GetComponent<Image>();
-            image.sprite = WhiteSprite;
-            if(background==Highlight)Paint(image,()=>Highlight);
-            else if(background==Raised)Paint(image,()=>Raised);
-            else image.color = background;
-            TrimButton(image);
+            bool primary=background==Highlight || name=="CreateSlot" || name=="Switch" || name=="Overwrite"
+                || name=="CloseSettings" || name=="OpenSettings";
+            Skin(image,name.StartsWith("Pick")?"row":primary?(name=="Start" || name=="Next" || name=="CloseSettings"?"ember":"gold"):"iron");
+            if(primary)foreground=new Color32(64,24,9,255);
+            else if(foreground.grayscale>.7f)foreground=TextLight;
 
             var button = go.GetComponent<Button>();
             button.targetGraphic = image;
@@ -213,8 +246,8 @@ namespace Game.Boot
             go.transform.SetParent(parent, false);
 
             var image = go.GetComponent<Image>();
-            image.sprite = WhiteSprite;
-            image.color = new Color32(24, 26, 38, 235);
+            Skin(image,"slate");
+            image.color=new Color(.68f,.68f,.75f);
 
             var input = go.GetComponent<InputField>();
             input.targetGraphic = image;
@@ -267,7 +300,6 @@ namespace Game.Boot
         // HUD
         // ------------------------------------------------------------------
 
-        /// <summary>搭建战斗 HUD：英雄血条、基地血条、双资源、波次、技能、建造面板。</summary>
         static void Place(Component c,Vector2 anchor,float x,float y,float w,float h)
         {
             var r=c.GetComponent<RectTransform>();
@@ -297,6 +329,38 @@ namespace Game.Boot
             {
                 switch(id)
                 {
+                case "fort": return Cut("fort",0,0,704,504,132);
+                case "gold": return Cut("gold",720,8,176,75,16);
+                case "iron": return Cut("iron",720,122,188,75,16);
+                case "ember": return Cut("ember",720,236,384,102,21);
+                case "slate": return Cut("slate",720,350,510,93,21);
+                case "row": return Cut("row",0,520,572,199,45);
+                case "lit": return Cut("lit",0,734,572,200,45);
+                case "empty": return Cut("empty",0,948,572,194,45);
+                case "art0": return Cut("art0",600,520,212,212,0);
+                case "art1": return Cut("art1",826,520,212,212,0);
+                case "art2": return Cut("art2",1052,520,212,212,0);
+                case "art3": return Cut("art3",1278,520,212,212,0);
+                case "music": return Cut("music",600,750,110,110,0);
+                case "sfx": return Cut("sfx",728,750,110,110,0);
+                case "orb": return Cut("orb",856,750,59,59,0);
+                case "exit": return Cut("exit",984,750,116,116,0);
+                case "medal": return Cut("medal",1112,750,92,92,0);
+                case "gem": return Cut("gem",1240,750,102,102,0);
+                case "stat0": return Cut("stat0",600,880,102,102,0);
+                case "stat1": return Cut("stat1",714,880,102,102,0);
+                case "stat2": return Cut("stat2",828,880,102,102,0);
+                case "stat3": return Cut("stat3",942,880,102,102,0);
+                case "stat4": return Cut("stat4",1056,880,102,102,0);
+                case "stat5": return Cut("stat5",1170,880,102,102,0);
+                case "tower": return Cut("tower",1570,800,65,95,0);
+                case "scroll": return Cut("scroll",600,1000,227,171,0);
+                case "knight": return Cut("knight",0,1170,574,430,0);
+                case "rail": return Cut("rail",600,1190,822,44,21);
+                case "flame": return Cut("flame",600,1250,572,21,0);
+                case "starGold": return Cut("starGold",1460,752,86,85,0);
+                case "flourish": return Cut("flourish",840,1010,185,51,0);
+                case "tablet": return Cut("tablet",1580,520,189,197,29);
                     case "ring": x=768;y=256;break;
                     case "slash": x=0;y=384;w=512;h=256;break;
                     case "shade": x=512;y=384;w=512;h=256;break;
@@ -316,9 +380,19 @@ namespace Game.Boot
         {
             var image=CreateImage(p,id,tint);
             image.sprite=Ornament(id);
-            if(id=="panel")Paint(image,()=>Surface);
-            else if(id=="shade")Paint(image,()=>Color.Lerp(Color.black,Surface,.49f)*tint);
-            else if(tint==Highlight)Paint(image,()=>Highlight);
+            if(id=="panel")
+            {
+                Skin(image,"fort");
+                image.GetComponentInParent<SceneCanvas>(true).frames.Add(image);
+            }
+            else if(id=="shade")
+            {
+                var ui=image.GetComponentInParent<SceneCanvas>(true);
+                ui.shades.Add(image);
+                ui.shadeTints.Add(tint);
+                image.color=Color.Lerp(Color.black,Surface,.49f)*tint;
+            }
+            else if(tint==Highlight)AccentTarget(image);
             Place(image,a,x,y,w,h);
             return image;
         }
@@ -333,16 +407,12 @@ namespace Game.Boot
         static Image Glyph(Transform p,string id,Vector2 a,float x,float y,float size,Color tint)
             => Detail(p,id,a,x,y,size,size,tint);
 
-        static void TrimButton(Image image)
-        {
-            image.sprite=Ornament("face");
-            image.type=Image.Type.Sliced;
-        }
-
         public static RectTransform BuildActionHud(Transform parent, Font font, out Text prompt, out RectTransform mark)
         {
             var root=CreateRect(parent,"ActionView",Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
             var br=Vector2.right;
+            var controls=Art(root,"slate",0,0,1,1);
+            Place(controls,br,-316,56,595,96);
             prompt=CreateText(root,"Focus","",23,TextAnchor.MiddleRight,Color.white,font);
             Place(prompt,br,-316,73,536,36);
             var line=CreateText(root,"CameraControls","滚轮  远近      V  俯视建塔      Esc  暂停",20,TextAnchor.MiddleRight,new Color32(233,232,242,255),font);
@@ -356,11 +426,11 @@ namespace Game.Boot
             {
                 Slab(mark,center,10*x,14*y,13,6,Ink);
                 Slab(mark,center,14*x,10*y,6,13,Ink);
-                Slab(mark,center,10*x,14*y,10,3,Color.white);
-                Slab(mark,center,14*x,10*y,3,10,Color.white);
+                Slab(mark,center,10*x,14*y,10,3,Brass);
+                Slab(mark,center,14*x,10*y,3,10,Brass);
             }
             Slab(mark,center,0,0,9,9,Ink);
-            Slab(mark,center,0,0,5,5,Color.white);
+            Slab(mark,center,0,0,5,5,Brass);
             mark.gameObject.SetActive(false);
             root.gameObject.SetActive(false);
             return root;
@@ -369,9 +439,10 @@ namespace Game.Boot
         public static Text BuildRelicPrompt(Transform parent, Font font)
         {
             var strip=Slab(parent,new Vector2(.5f,0),0,126,472,48,new Color32(18,18,25,235));
+            Skin(strip,"slate");
             strip.name="RelicPrompt";
             var rim=Slab(strip.transform,Vector2.one*.5f,-234,0,4,48,Highlight);
-            Paint(rim,()=>Highlight);
+            AccentTarget(rim);
             var hint=CreateText(strip.transform,"Label","",22,TextAnchor.MiddleCenter,Highlight,font);
             Place(hint,Vector2.one*.5f,0,0,464,46);
             strip.gameObject.SetActive(false);
@@ -400,7 +471,7 @@ namespace Game.Boot
             // 同时最多有两枚卵囊，或一根祭柱。使用屏幕坐标，避免被首领的身体遮住。
             for (int i = 0; i < refs.Objectives.Length; i++)
             {
-                var tag = Slab(root, mid, 0, 0, 76, 41, new Color32(17,16,22,237)).rectTransform;
+                var tag=Art(root,"iron",0,0,76,41).rectTransform;
                 tag.name = "BreakTarget" + i;
                 var label = CreateText(tag, "Name", "", 22, TextAnchor.MiddleCenter, gold, font);
                 Place(label, mid, 0, 4, 74, 30);
@@ -437,7 +508,13 @@ namespace Game.Boot
                 s.effectDistance=new Vector2(1.5f,-1.5f);
             }
 
-            Glyph(root,"hero",tl,65,-63,51,Color.white);
+            foreach(var group in new[]{(tl,229f,-82f,446f,136f),(top,0f,-73f,652f,142f),(tr,-204f,-55f,404f,84f)})
+            {
+                var plate=Art(root,"slate",0,0,1,1);
+                Place(plate,group.Item1,group.Item2,group.Item3,group.Item4,group.Item5);
+                plate.color=new Color(1,1,1,.91f);
+            }
+            Glyph(root,"stat3",tl,65,-63,55,Color.white);
             refs.HeroHealthText=Label("HeroHealthText","",tl,257,-48,300,24,Color.white);
             refs.HeroHealthText.alignment=TextAnchor.MiddleLeft;
             refs.HeroHealthText.fontStyle=FontStyle.Bold;
@@ -448,8 +525,8 @@ namespace Game.Boot
             refs.BaseHealthText.alignment=TextAnchor.MiddleLeft;
             refs.BaseHealthFill=Meter("BaseHealth",tl,220,-127,228,6,jade);
 
-            refs.GoldIcon=Glyph(root,"coin",tr,-287,-55,41,gold);
-            refs.CrystalIcon=Glyph(root,"crystal",tr,-129,-55,42,jade);
+            refs.GoldIcon=Glyph(root,"medal",tr,-287,-55,47,Color.white);
+            refs.CrystalIcon=Glyph(root,"gem",tr,-129,-55,48,Color.white);
             refs.ResourceDivider=Slab(root,tr,-180,-55,2,24,new Color(1,1,1,.28f));
             refs.GoldText=Label("GoldText","",tr,-216,-55,88,27,Color.white);
             refs.CrystalText=Label("CrystalText","",tr,-60,-55,88,27,Color.white);
@@ -479,6 +556,7 @@ namespace Game.Boot
             refs.Reward.alignment=TextAnchor.MiddleLeft;
             Shade(refs.Reward);
             var rhythm=Slab(root,bl,460,196,220,44,new Color32(17,16,22,225)).rectTransform;
+            Skin(rhythm.GetComponent<Image>(),"slate");
             rhythm.name="MeleeTiming";
             refs.MeleePanel=rhythm.gameObject;
             refs.MeleeIcon=Glyph(rhythm,"sword",mid,-84,2,29,gold);
@@ -492,16 +570,15 @@ namespace Game.Boot
             refs.MeleePanel.SetActive(false);
             refs.State=Label("SoulState","",top,0,-187,820,27,jade);
             Shade(refs.State);
-            string[] arts={"fire","frost","sun","heal"};
+
             for(int i=0;i<Game.Gameplay.HeroProgress.Count;i++)
             {
-                int slot=i;
                 float x=105+i*134;
                 var b=Key("Cast"+i,"",bl,x,75,126,84,steel,out refs.Captions[i]);
                 var caption=refs.Captions[i];
                 caption.fontSize=20;
                 Place(caption,mid,28,-14,66,28);
-                refs.ArtIcons[i]=Glyph(b.transform,arts[i],mid,-30,2,49,ArtColors[i]);
+                refs.ArtIcons[i]=Glyph(b.transform,"art"+i,mid,-30,2,57,Color.white);
                 var ring=refs.Bars[i]=Glyph(b.transform,"ring",mid,-30,2,61,ArtColors[i]);
                 ring.type=Image.Type.Filled;
                 ring.fillMethod=Image.FillMethod.Radial360;
@@ -511,7 +588,6 @@ namespace Game.Boot
                 refs.ArtKeys[i]=CreateText(b.transform,"Key",Game.Gameplay.HeroProgress.Keys[i].ToString(),23,TextAnchor.MiddleCenter,ArtColors[i],font);
                 refs.ArtKeys[i].fontStyle=FontStyle.Bold;
                 Place(refs.ArtKeys[i],mid,28,15,66,30);
-                b.onClick.AddListener(()=>Game.Core.GameEconomy.Hero.TryCast(slot));
                 refs.Spells[i]=b;
             }
 
@@ -526,7 +602,7 @@ namespace Game.Boot
                 Place(price,mid,31,-16,56,28);
                 Glyph(b.transform,"coin",mid,-4,-16,20,gold);
                 var stripe=refs.ChoiceLines[index]=Slab(b.transform,mid,0,-39,128,5,Highlight);
-                Paint(stripe,()=>Highlight);
+                AccentTarget(stripe);
                 stripe.enabled=false;
                 return b;
             }
@@ -541,10 +617,30 @@ namespace Game.Boot
             refs.InteractionHint=Label("InteractionHint","",bottom,0,197,800,21,Color.white);
             Shade(refs.InteractionHint);
             var hud=root.gameObject.AddComponent<HudController>();
-            hud.Bind(refs);
+            canvasRoot.GetComponent<SceneCanvas>().combat=refs;
             return hud;
         }
 
+        public static void BuildDefenseButtons(Transform root,Font font,StartScreen.StartScreenRefs refs)
+        {
+            Button Mode(string id,string title,string rule,string best,Color tint,int y,out Text record)
+            {
+                var center=Vector2.one*.5f;
+                var button=CreateButton(root,id,title,font,Ink,TextLight,out var caption);
+                Place(button,new Vector2(0,.5f),810,y,258,168);
+                caption.fontSize=32;
+                caption.fontStyle=FontStyle.Bold;
+                caption.color=tint;
+                Place(caption,center,0,42,224,48);
+                var hint=CreateText(button.transform,"Rule",rule,21,TextAnchor.MiddleCenter,Color.white,font);
+                Place(hint,center,0,0,224,33);
+                record=CreateText(button.transform,"Record",best,22,TextAnchor.MiddleCenter,tint,font);
+                Place(record,center,0,-40,224,34);
+                return button;
+            }
+            refs.EndlessButton=Mode("Endless","无尽模式","每六波迎战首领","最佳  0 波",new Color32(153,227,246,255),-65,out refs.EndlessRecord);
+            refs.ChallengeButton=Mode("Challenge","挑战模式","最高强度 · 仅一命","未攻克",new Color32(255,169,115,255),-275,out refs.ChallengeRecord);
+        }
 
         public static StartScreen BuildStartScreen(Transform canvasRoot, Font font, LevelConfig[] levels)
         {
@@ -561,11 +657,10 @@ namespace Game.Boot
             var dark=Slab(root,left,0,0,0,0,new Color32(16,18,34,37));
             dark.rectTransform.anchorMax=Vector2.one;
             dark.rectTransform.anchorMin=Vector2.zero;
-            Detail(root,"wordmark",left,394,283,618,232,ivory);
-            var seal=Slab(root,left,713,324,50,50,accent);
-            Paint(seal,()=>Highlight);
+            Detail(root,"wordmark",left,394,283,618,232,new Color32(255,216,139,255));
+            var seal=Art(root,"stat5",0,0,1,1);
+            Place(seal,left,714,324,60,60);
             seal.transform.localRotation=Quaternion.Euler(0,0,-6);
-            Glyph(seal.transform,"fire",center,0,0,42,Ink);
             var mark=CreateText(root,"Campaign","E  M  B  E  R      W  A  T  C  H",23,TextAnchor.MiddleLeft,ivory,font);
             Place(mark,left,321,167,420,48);
             Slab(root,left,550,167,189,2,new Color32(252,222,207,103));
@@ -594,42 +689,46 @@ namespace Game.Boot
                 Place(enemy,center,46,0,148,50);
                 refs.LevelStars[i]=CreateText(b.transform,"Best","未通关",23,TextAnchor.MiddleRight,ivory,font);
                 Place(refs.LevelStars[i],center,191,0,120,48);
-                var stripe=Slab(b.transform,center,-280,0,6,56,accent);
-                stripe.name="Selected";Paint(stripe,()=>Highlight);
+                var stripe=Art(b.transform,"lit",0,0,566,80);
+                stripe.name="Selected";
+                stripe.transform.SetAsFirstSibling();
+                canvasRoot.GetComponent<SceneCanvas>().highlights.Add(stripe);
             }
             refs.StartButton=CreateButton(root,"Start","出  战",font,accent,Ink,out var launch);
-            refs.StartButton.image.sprite=Ornament("slash");
-            refs.StartButton.image.type=Image.Type.Simple;
+            Skin(refs.StartButton.image,"ember");
             Place(refs.StartButton,left,371,-313,562,92);
             launch.fontSize=37;launch.fontStyle=FontStyle.Bold;
-            Place(launch,center,-164,0,208,64);
+            Place(launch,center,0,0,208,64);
             var enter=CreateText(refs.StartButton.transform,"Shortcut","ENTER   →",23,TextAnchor.MiddleRight,Ink,font);
-            Place(enter,center,151,0,142,42);
+            Place(enter,center,170,0,142,42);
             refs.HelpButton=CreateButton(root,"Help","设置与教学",font,new Color32(42,42,49,221),ivory,out var help);
             refs.TrialButton=CreateButton(root,"Trial","首领试炼",font,new Color32(42,42,49,221),ivory,out var trial);
             Place(refs.HelpButton,left,220,-432,258,70);
             Place(refs.TrialButton,left,515,-432,258,70);
             refs.SaveButton=CreateButton(root,"Save","存档",font,new Color32(47,87,101,245),ivory,out var saveLabel);
             Place(refs.SaveButton,left,810,-432,258,70);
-            Glyph(refs.HelpButton.transform,"shield",center,-83,0,36,fog);
-            Glyph(refs.TrialButton.transform,"hero",center,-83,0,40,accent);
+            Art(refs.SaveButton.transform,"scroll",-80,0,63,48);
+            Place(saveLabel,center,22,0,150,56);
+            saveLabel.fontSize=27;
+            Art(refs.HelpButton.transform,"stat5",-83,0,48,48);
+            Art(refs.TrialButton.transform,"stat1",-83,0,48,48);
             foreach(var t in new[]{help,trial}){t.fontSize=26;Place(t,center,23,0,166,55);}
 
-
-
+            BuildDefenseButtons(root,font,refs);
             var helpPanel=CreateRect(root,"HelpPanel",Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
             var mid=new Vector2(.5f,.5f);
-            var curtain=Slab(helpPanel,mid,0,0,6000,4000,new Color32(4,12,24,172));
+            Landscape(helpPanel);
+            var curtain=Slab(helpPanel,mid,0,0,6000,4000,new Color32(11,8,24,68));
             curtain.raycastTarget=true;
-            Plate(helpPanel,mid,0,0,1250,690,Color.white);
-            ThemePicker(helpPanel,font,mid);
-            Slab(helpPanel,mid,-18,-6,2,380,new Color32(62,85,93,255));
+            Plate(helpPanel,mid,0,0,1300,792,Color.white);
+
+            Slab(helpPanel,mid,-18,-12,2,410,new Color32(150,112,77,200));
             void Guide(string name,string content,float x,float y,int size,Color color)
             {
                 var label=CreateText(helpPanel,name,content,size,TextAnchor.MiddleLeft,color,font);
                 Place(label,mid,x,y,535,45);
             }
-            Guide("GuideTitle","操作说明",-285,248,43,Brass);
+            Heading(helpPanel,CreateText(helpPanel,"GuideTitle","操作说明",54,TextAnchor.MiddleCenter,Brass,font),60,275,220);
             Guide("HeroControls","01    英雄与镜头",-285,165,28,Teal);
             Guide("DefenseControls","02    技能与布防",305,165,28,Teal);
             string[] combat={
@@ -652,130 +751,107 @@ namespace Game.Boot
             };
             for(int i=0;i<combat.Length;i++)
             {
-                Guide("Combat"+i,combat[i],-285,101-i*49,22,i==5?Brass:TextLight);
-                Guide("Defense"+i,defense[i],305,101-i*49,22,TextLight);
+                Guide("Combat"+i,combat[i],-285,109-i*43,22,i==5?Brass:TextLight);
+                Guide("Defense"+i,defense[i],305,109-i*43,22,TextLight);
             }
-            Guide("TrialRules","试炼无装备与本关强化，倒地即结束。",-285,-265,21,Brass);
-            Guide("Boons","波后按 1 / 2 / 3 选强化，重开清空",224,-265,20,Brass);
+            Guide("TrialRules","试炼无装备与本关强化，倒地即结束。",-285,-211,21,Brass);
+            Guide("Boons","波后按 1 / 2 / 3 选强化，重开清空",305,-211,20,Brass);
             Guide("SaveState","存档：自动保存英雄成长与关卡战绩",-285,-310,20,Teal);
-            Guide("SettingsState","配色设置会立即保存，下次启动继续使用",224,-310,20,Teal);
+
             refs.SettingsButton=CreateButton(helpPanel,"OpenSettings","设置  →",font,Brass,Ink,out _);
-            Place(refs.SettingsButton,mid,190,-265,210,56);
+            Place(refs.SettingsButton,mid,174,-300,210,66);
 
             var settingsPanel=CreateRect(root,"SettingsPanel",Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
-            var settingsCurtain=Slab(settingsPanel,mid,0,0,6000,4000,new Color32(4,12,24,190));
+            Landscape(settingsPanel);
+            var settingsCurtain=Slab(settingsPanel,mid,0,0,6000,4000,new Color32(19,12,34,66));
             settingsCurtain.raycastTarget=true;
-            Plate(settingsPanel,mid,0,0,1320,760,Color.white);
-            // 仙侠卷轴风设置页只保留音频、配色和教学辅助，不再嵌入存档管理。
-            Slab(settingsPanel,mid,0,8,900,455,new Color32(28,40,52,246));
-            Slab(settingsPanel,mid,0,232,900,3,new Color32(107,184,188,210));
-            var audioMark=Glyph(settingsPanel,"wave",mid,-380,192,34,new Color32(122,202,202,255));
-            var brand=CreateText(settingsPanel,"Brand","EMBERWATCH  /  SYSTEM",16,TextAnchor.MiddleLeft,TextDim,font);
-            Place(brand,mid,-595,320,340,26);
-            var settingsTitle=CreateText(settingsPanel,"SettingsTitle","设置",43,TextAnchor.MiddleCenter,new Color32(122,202,202,255),font);
-            Place(settingsTitle,mid,0,322,700,64);
-            var settingsHint=CreateText(settingsPanel,"SettingsHint","音量调整会立即生效并自动保存",20,TextAnchor.MiddleCenter,TextDim,font);
-            Place(settingsHint,mid,0,275,1200,40);
-            Slab(settingsPanel,mid,0,242,1220,2,new Color32(62,85,93,255));
-            Slab(settingsPanel,mid,0,20,2,455,new Color32(62,85,93,255));
-
-            // ---------------- 设置内容 ----------------
-            var volumeCaption=CreateText(settingsPanel,"VolumeCaption","音量",26,TextAnchor.MiddleLeft,Teal,font);
-            volumeCaption.fontSize=30;
-            Place(volumeCaption,mid,-525,192,220,44);
-            void VolumeButton(string name,string label,float x,float y,System.Func<float> read,System.Action<float> write,Text display)
-            {
-                var b=CreateButton(settingsPanel,name,label,font,Sea,TextLight,out var bt);
-                Place(b,mid,x,y,58,54); bt.fontSize=22;
-                b.onClick.AddListener(()=>{ write(Mathf.Clamp01(read()+ (label=="＋" ? .1f : -.1f))); display.text=$"{(read()*100f):0}%"; });
-            }
-            var musicLabel=CreateText(settingsPanel,"MusicLabel","音乐音量",26,TextAnchor.MiddleLeft,TextLight,font);
-            Place(musicLabel,mid,-525,132,220,48);
-            var musicValue=CreateText(settingsPanel,"MusicValue","100%",24,TextAnchor.MiddleCenter,Brass,font);
-            Place(musicValue,mid,-280,132,100,48);
-            var sfxLabel=CreateText(settingsPanel,"SfxLabel","音效音量",26,TextAnchor.MiddleLeft,TextLight,font);
-            Place(sfxLabel,mid,-525,62,220,48);
-            var sfxValue=CreateText(settingsPanel,"SfxValue","100%",24,TextAnchor.MiddleCenter,Brass,font);
-            Place(sfxValue,mid,-280,62,100,48);
-            float MusicRead()=>AudioManager.Active?AudioManager.Active.MusicVolume:PlayerPrefs.GetFloat("EmberWatch.Audio.Music.v1",1f);
-            float SfxRead()=>AudioManager.Active?AudioManager.Active.SfxVolume:PlayerPrefs.GetFloat("EmberWatch.Audio.Sfx.v1",1f);
-            void MusicWrite(float v){if(AudioManager.Active)AudioManager.Active.SetMusicVolume(v);else{PlayerPrefs.SetFloat("EmberWatch.Audio.Music.v1",v);PlayerPrefs.Save();}}
-            void SfxWrite(float v){if(AudioManager.Active)AudioManager.Active.SetSfxVolume(v);else{PlayerPrefs.SetFloat("EmberWatch.Audio.Sfx.v1",v);PlayerPrefs.Save();}}
-            VolumeButton("MusicDown","－",-390,132,MusicRead,MusicWrite,musicValue);
-            VolumeButton("MusicUp","＋",-170,132,MusicRead,MusicWrite,musicValue);
-            VolumeButton("SfxDown","－",-390,62,SfxRead,SfxWrite,sfxValue);
-            VolumeButton("SfxUp","＋",-170,62,SfxRead,SfxWrite,sfxValue);
-            musicValue.text=$"{(MusicRead()*100f):0}%";
-            sfxValue.text=$"{(SfxRead()*100f):0}%";
-            var saveState=CreateText(settingsPanel,"SaveState","设置会自动保存\n新手引导状态和音量下次启动仍会保留",21,TextAnchor.MiddleCenter,Teal,font);
-            Place(saveState,mid,-330,-40,560,80);
-            var resetTutorial=CreateButton(settingsPanel,"ResetTutorial","重新显示新手引导",font,Ink,TextLight,out _);
-            Place(resetTutorial,mid,-330,-115,300,56);
-            resetTutorial.onClick.AddListener(()=>{PlayerPrefs.SetInt("EmberWatch.Tutorial.Seen.v1",0);PlayerPrefs.Save();});
-            var slotNote=CreateText(settingsPanel,"SlotNote","存档管理已移到主菜单的「存档」入口",19,TextAnchor.MiddleCenter,TextDim,font);
-            Place(slotNote,mid,-330,-172,560,36);
+            Plate(settingsPanel,mid,0,0,1290,906,Color.white);
+            Heading(settingsPanel,CreateText(settingsPanel,"SettingsTitle","设置",63,TextAnchor.MiddleCenter,Brass,font),73,361,186);
+            var caption=CreateText(settingsPanel,"Audio","◆  音频",34,TextAnchor.MiddleLeft,TextLight,font);
+            Place(caption,mid,-403,265,246,50);
+            var ui=canvasRoot.GetComponent<SceneCanvas>();
+            ui.music=Volume(settingsPanel,font,"music","音乐音量",168,out ui.musicValue);
+            ui.effects=Volume(settingsPanel,font,"sfx","音效音量",42,out ui.effectsValue);
+            ThemePicker(settingsPanel,font,mid);
+            var resetTutorial=CreateButton(settingsPanel,"ResetTutorial","重新显示新手引导",font,Ink,TextLight,out var resetLabel);
+            Place(resetTutorial,mid,260,-238,495,76);
+            resetLabel.fontSize=30;
+            var guide=CreateButton(settingsPanel,"Controls","操作说明",font,Ink,TextLight,out var guideLabel);
+            Place(guide,mid,-260,-238,495,76);
+            guideLabel.fontSize=30;
+            ui.guide=guide;
+            ui.reset=resetTutorial;
+            ui.resetCaption=resetLabel;
+            var note=CreateText(settingsPanel,"SaveState","◆  音量与配色自动保存",25,TextAnchor.MiddleLeft,TextDim,font);
+            Place(note,mid,-222,-351,510,44);
 
             var savePanel=CreateRect(root,"SavePanel",Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
-            var saveCurtain=Slab(savePanel,mid,0,0,6000,4000,new Color32(5,18,28,190));
+            Landscape(savePanel);
+            var saveCurtain=Slab(savePanel,mid,0,0,6000,4000,new Color32(10,8,26,58));
             saveCurtain.raycastTarget=true;
-            Plate(savePanel,mid,0,0,1420,820,Color.white);
-            Slab(savePanel,mid,0,340,1340,3,new Color32(209,91,76,230));
-            var saveTitle=CreateText(savePanel,"SaveTitle","存档卷册",43,TextAnchor.MiddleCenter,new Color32(228,238,232,255),font);
-            Place(saveTitle,mid,0,370,700,64);
-            var saveSub=CreateText(savePanel,"SaveSub","选择、创建和管理远征记录",20,TextAnchor.MiddleCenter,new Color32(165,197,202,255),font);
-            Place(saveSub,mid,0,320,700,38);
-            var slotCaption=CreateText(savePanel,"SlotCaption","远征存档",28,TextAnchor.MiddleLeft,new Color32(122,202,202,255),font);
-            Place(slotCaption,mid,-560,270,240,44);
-            var slotCount=CreateText(savePanel,"SlotCount","最多 "+Game.Gameplay.SaveSlots.Capacity+" 个",20,TextAnchor.MiddleRight,TextDim,font);
-            Place(slotCount,mid,510,270,240,44);
-
+            Plate(savePanel,mid,0,0,1430,992,Color.white);
+            Heading(savePanel,CreateText(savePanel,"SaveTitle","存档卷册",60,TextAnchor.MiddleCenter,Brass,font),72,410,251);
+            var sub=CreateText(savePanel,"SaveSub","选择、创建和管理远征记录",26,TextAnchor.MiddleCenter,TextLight,font);
+            Place(sub,mid,0,344,750,42);
             var slotRefs=new SaveSlotPanel.Refs{Rows=new SaveSlotPanel.Row[Game.Gameplay.SaveSlots.Capacity]};
             for(int i=0;i<slotRefs.Rows.Length;i++)
             {
                 int number=i+1;
-                float y=150f-i*58f;
+                float y=262f-i*102f;
                 var row=new SaveSlotPanel.Row();
                 var rowRoot=CreateRect(savePanel,"Slot"+number,mid,mid,Vector2.zero,Vector2.zero);
-                Place(rowRoot,mid,0,y,1100,52);
+                Place(rowRoot,mid,0,y,1210,96);
                 row.Root=rowRoot.gameObject;
-                Slab(rowRoot,mid,0,0,1100,50,new Color32(24,43,54,232));
-                var badge=Slab(rowRoot,mid,-490,0,62,30,new Color32(209,91,76,255));
+                row.Frame=Art(rowRoot,"row",0,0,1210,96);
+                row.Current=Ornament("lit");
+                row.Empty=Ornament("empty");
+                row.Normal=Ornament("row");
+                row.Emblem=Art(rowRoot,"scroll",-523,0,110,84);
+                var badge=Art(rowRoot,"gold",36,15,86,36);
                 var badgeText=CreateText(badge.transform,"Label","当前",20,TextAnchor.MiddleCenter,Ink,font);
                 Place(badgeText,mid,0,0,62,30);
                 row.Badge=badge.gameObject;
-                row.Name=CreateText(rowRoot,"Name","",22,TextAnchor.MiddleLeft,TextLight,font);
-                Place(row.Name,mid,-350,10,240,26);
-                row.Info=CreateText(rowRoot,"Info","",18,TextAnchor.MiddleLeft,TextDim,font);
-                Place(row.Info,mid,-300,-12,300,24);
+                row.Name=CreateText(rowRoot,"Name","",27,TextAnchor.MiddleLeft,TextLight,font);
+                Place(row.Name,mid,-238,19,432,34);
+                row.Info=CreateText(rowRoot,"Info","",21,TextAnchor.MiddleLeft,TextDim,font);
+                Place(row.Info,mid,-166,-18,576,30);
+                row.Info.horizontalOverflow=HorizontalWrapMode.Wrap;
+                row.Info.resizeTextForBestFit=true;
+                row.Info.resizeTextMinSize=15;
+                row.Info.resizeTextMaxSize=21;
                 row.Info.lineSpacing=1.1f;
                 row.Switch=CreateButton(rowRoot,"Switch","切换",font,Sea,TextLight,out row.SwitchLabel);
-                Place(row.Switch,mid,250,0,100,38); row.SwitchLabel.fontSize=16;
+                Place(row.Switch,mid,202,0,140,58); row.SwitchLabel.fontSize=23;
                 row.Overwrite=CreateButton(rowRoot,"Overwrite","覆盖",font,Sea,TextLight,out row.OverwriteLabel);
-                Place(row.Overwrite,mid,365,0,100,38); row.OverwriteLabel.fontSize=16;
+                Place(row.Overwrite,mid,362,0,142,58); row.OverwriteLabel.fontSize=23;
                 row.Delete=CreateButton(rowRoot,"Delete","删除",font,Danger,Color.white,out row.DeleteLabel);
-                Place(row.Delete,mid,480,0,84,38); row.DeleteLabel.fontSize=16;
+                Place(row.Delete,mid,517,0,130,58); row.DeleteLabel.fontSize=23;
                 slotRefs.Rows[i]=row;
             }
 
             slotRefs.NameInput=CreateInput(savePanel,"SlotNameInput","输入存档名称（可留空）",font);
-            Place(slotRefs.NameInput,mid,-170,-285,420,46);
+            Place(slotRefs.NameInput,mid,-320,-354,490,62);
             slotRefs.CreateButton=CreateButton(savePanel,"CreateSlot","新建存档",font,new Color32(209,91,76,255),Color.white,out var createLabel);
-            Place(slotRefs.CreateButton,mid,180,-285,180,46); createLabel.fontSize=18;
+            Place(slotRefs.CreateButton,mid,65,-354,223,62); createLabel.fontSize=25;
             slotRefs.Status=CreateText(savePanel,"SlotStatus","",20,TextAnchor.MiddleCenter,TextDim,font);
-            Place(slotRefs.Status,mid,0,-335,1000,34);
+            Place(slotRefs.Status,mid,0,-422,1000,34);
             var slotPanel=savePanel.gameObject.AddComponent<SaveSlotPanel>();
-            slotPanel.Bind(slotRefs);
+            ui.saves=slotRefs;
             refs.SlotPanel=slotPanel;
 
             refs.SettingsPanel=settingsPanel.gameObject;
-            refs.SettingsCloseButton=CreateButton(settingsPanel,"CloseSettings","返回教学",font,new Color32(122,202,202,255),Ink,out _);
-            Place(refs.SettingsCloseButton,mid,0,-330,260,54);
+            refs.SettingsCloseButton=CreateButton(settingsPanel,"CloseSettings","返回教学",font,Brass,Ink,out var returnLabel);
+            returnLabel.fontSize=34;
+            Place(refs.SettingsCloseButton,mid,325,-352,335,80);
             refs.SavePanel=savePanel.gameObject;
-            refs.SaveCloseButton=CreateButton(savePanel,"CloseSave","返回主菜单",font,new Color32(122,202,202,255),Ink,out _);
-            Place(refs.SaveCloseButton,mid,0,-390,260,54);
+            refs.SaveCloseButton=CreateButton(savePanel,"CloseSave","返回主菜单",font,Ink,TextLight,out var saveBack);
+            saveBack.fontSize=27;
+            Place(refs.SaveCloseButton,mid,430,-354,260,62);
+            ui.settingsExit=CloseSeal(refs.SettingsCloseButton,602,406);
+            ui.savesExit=CloseSeal(refs.SaveCloseButton,664,445);
             refs.HelpPanel=helpPanel.gameObject;
             refs.HelpCloseButton=CreateButton(helpPanel,"Close","返回    /    Esc",font,Sea,TextLight,out _);
-            Place(refs.HelpCloseButton,mid,429,-265,240,56);
+            Place(refs.HelpCloseButton,mid,429,-300,240,66);
 
             refs.VersionText = CreateText(root, "Version", "", 18, TextAnchor.LowerRight, TextDim, font);
             refs.VersionText.rectTransform.anchorMin = new Vector2(1f, 0f);
@@ -784,7 +860,7 @@ namespace Game.Boot
             refs.VersionText.rectTransform.anchoredPosition = new Vector2(-360f, 18f);
 
             var screen = root.gameObject.AddComponent<StartScreen>();
-            screen.Bind(refs);
+            ui.main=refs;
             return screen;
         }
 
@@ -792,7 +868,9 @@ namespace Game.Boot
         static RectTransform ModalRoot(Transform parent,string name)
         {
             var root=CreateRect(parent,name,Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
+            if(name=="EndScreen")Landscape(root);
             var bg=CreateImage(root,"Background",new Color32(4,12,17,192));
+            if(name=="EndScreen")bg.color=new Color32(20,9,31,64);
             bg.raycastTarget=true;
             bg.rectTransform.anchorMin=Vector2.zero;
             bg.rectTransform.anchorMax=Vector2.one;
@@ -800,17 +878,10 @@ namespace Game.Boot
             return root;
         }
 
-        static Image ModalCrest(Transform root,string id,float y)
-        {
-            var mid=Vector2.one*.5f;
-            return Glyph(root,id,mid,0,y,104,Brass);
-        }
-
         public static EndScreen BuildEndScreen(Transform canvasRoot, Font font)
         {
             var root=ModalRoot(canvasRoot,"EndScreen");
             var mid=Vector2.one*.5f;
-            Plate(root,mid,0,0,1152,858,Color.white);
             var refs=new EndScreen.EndScreenRefs();
             Text Line(string id,int size,int y,Color tone)
             {
@@ -818,33 +889,41 @@ namespace Game.Boot
                 Place(text,mid,0,y,1020,size*1.6f);
                 return text;
             }
-            refs.Crest=ModalCrest(root,"shield",331);
-            refs.Chapter=Line("Chapter",25,242,Brass);
-            refs.ResultText=Line("Result",68,164,TextLight);
-            refs.ResultText.fontStyle=FontStyle.Bold;
-            refs.StarText=Line("TrialAward",36,75,Brass);
+            refs.ResultText=Line("Result",102,398,TextLight);
+            Heading(root,refs.ResultText,102,398,319);
+            refs.Chapter=Line("Chapter",32,302,TextLight);
+            refs.StarText=Line("TrialAward",38,220,Brass);
             for(int i=0;i<refs.Stars.Length;i++)
-                refs.Stars[i]=Glyph(root,"star",mid,(i-1)*83,76,i==1?72:54,Brass);
-
-            var rule=new Color32(178,206,221,58);
-            Slab(root,mid,0,11,1008,2,rule);
-            Slab(root,mid,0,-155,1008,2,rule);
+                refs.Stars[i]=Art(root,"starGold",(i-1)*94,219,i==1?93:72,i==1?93:72);
             for(int i=0;i<refs.Values.Length;i++)
             {
-                refs.Labels[i]=Line("StatName"+i,23,-39,new Color32(181,209,205,255));
-                refs.Values[i]=Line("StatValue"+i,36,-95,new Color32(250,249,246,255));
+                var card=refs.Cards[i]=Art(root,"tablet",(i%3-1)*267,16-i/3*209,199,190);
+                string emblem=i==3?"tower":i==5?"medal":"stat"+i;
+                refs.Icons[i]=Art(card.transform,emblem,0,37,86,86);
+                refs.Icons[i].preserveAspect=true;
+                refs.Labels[i]=CreateText(card.transform,"Name","",24,TextAnchor.MiddleCenter,TextLight,font);
+                refs.Values[i]=CreateText(card.transform,"Value","",34,TextAnchor.MiddleCenter,TextLight,font);
+                Place(refs.Labels[i],mid,0,-60,162,36);
+                Place(refs.Values[i],mid,0,-22,176,46);
             }
-            refs.Detail=Line("Detail",25,-192,Teal);
-            refs.Boons=Line("Boons",22,-237,TextLight);
+            for(int i=0;i<6;i++)refs.CampaignIcons[i]=refs.Icons[i].sprite;
+            string[] trialIcons={"stat0","stat5","stat3","stat4"};
+            for(int i=0;i<4;i++)refs.TrialIcons[i]=Ornament(trialIcons[i]);
+            refs.Detail=Line("Detail",28,146,TextLight);
+            refs.Boons=Line("Boons",24,-334,TextLight);
+            refs.Boons.resizeTextForBestFit=true;
+            refs.Boons.resizeTextMinSize=15;
+            refs.Boons.resizeTextMaxSize=24;
+            refs.Boons.horizontalOverflow=HorizontalWrapMode.Wrap;
             refs.RestartButton=CreateButton(root,"Restart","再来一局",font,Sea,TextLight,out var retry);
             refs.MenuButton=CreateButton(root,"Menu","返回主菜单",font,Ink,TextLight,out var menu);
             refs.NextButton=CreateButton(root,"Next","进军下一关",font,Brass,Ink,out refs.NextLabel);
             retry.fontSize=menu.fontSize=refs.NextLabel.fontSize=27;
-            Place(refs.RestartButton,mid,-348,-315,290,82);
-            Place(refs.MenuButton,mid,-34,-315,290,82);
-            Place(refs.NextButton,mid,314,-315,358,82);
+            Place(refs.RestartButton,mid,-362,-430,290,82);
+            Place(refs.MenuButton,mid,362,-430,290,82);
+            Place(refs.NextButton,mid,0,-430,385,94);
             var screen=root.gameObject.AddComponent<EndScreen>();
-            screen.Bind(refs);
+            canvasRoot.GetComponent<SceneCanvas>().end=refs;
             screen.gameObject.SetActive(false);
             return screen;
         }
@@ -854,9 +933,9 @@ namespace Game.Boot
             var root=ModalRoot(canvasRoot,"PauseScreen");
             var mid=Vector2.one*.5f;
             Plate(root,mid,0,0,684,756,Color.white);
-            ModalCrest(root,"fire",264);
+            Art(root,"stat5",0,266,130,130);
             var title=CreateText(root,"Title","战斗暂停",57,TextAnchor.MiddleCenter,new Color32(250,249,246,255),font);
-            Place(title,mid,0,140,570,91);
+            Heading(root,title,54,140,211);
             title.fontStyle=FontStyle.Bold;
             resumeButton=CreateButton(root,"Resume","继续战斗",font,Brass,Ink,out var resume);
             restartButton=CreateButton(root,"Restart","重新开始",font,Sea,TextLight,out var restart);

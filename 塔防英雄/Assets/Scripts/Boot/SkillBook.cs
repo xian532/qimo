@@ -12,7 +12,7 @@ namespace Game.Boot
             new Color32(255,127,99,255), new Color32(99,229,181,255)
         };
 
-        internal static SkillBook BuildBook(Transform canvas,Font font,UnityEngine.Events.UnityAction close,System.Action confirm)
+        internal static SkillBook BuildBook(Transform canvas,Font font)
         {
             var middle=Vector2.one*.5f;
             var veil=CreateImage(canvas,"SkillBook",new Color(.01f,.04f,.08f,.74f));
@@ -21,12 +21,13 @@ namespace Game.Boot
             rect.anchorMin=Vector2.zero;
             rect.anchorMax=Vector2.one;
             rect.offsetMin=rect.offsetMax=Vector2.zero;
-            var root=Plate(rect,middle,0,0,1616,946,Color.white).transform;
-            var book=new SkillBook(veil.gameObject,confirm);
-            var ivory=new Color32(251,248,240,255);
+            Landscape(rect);
+            var root=Plate(rect,middle,0,0,1650,986,Color.white).transform;
+            var book=new SkillBook(veil.gameObject);
+            var ivory=new Color32(255,235,193,255);
             var mint=Highlight;
-            var muted=new Color32(171,189,205,255);
-            var ink=new Color32(13,26,36,255);
+            var muted=new Color32(223,207,191,255);
+
             var slate=Raised;
 
             Text Label(string message,int size,float x,float y,float w,Color color,TextAnchor align=TextAnchor.MiddleLeft)
@@ -35,76 +36,68 @@ namespace Game.Boot
                 Place(t,middle,x,y,w,size*1.6f);
                 return t;
             }
-            Button Action(string id,string title,float x,float y,float width,UnityEngine.Events.UnityAction run,out Text caption)
+            Button Action(string id,string title,float x,float y,float width,out Text caption)
             {
                 var b=CreateButton(root,id,title,font,slate,ivory,out caption);
                 caption.fontSize=25;
                 Place(b,middle,x,y,width,70);
-                b.onClick.AddListener(run);
                 return b;
             }
             const TextAnchor right=TextAnchor.MiddleRight;
             const TextAnchor center=TextAnchor.MiddleCenter;
-            Label("成长",54,-663,385,178,ivory).fontStyle=FontStyle.Bold;
-            book.SkillsTab=Action("SkillsTab","技能库",-497,385,164,()=>book.SelectPage(book.Skills),out book.SkillsTitle);
-            book.GearTab=Action("GearTab","装备锻造",-312,385,178,()=>book.SelectPage(book.Gear),out book.GearTitle);
-            book.BoonsTab=Action("BoonsTab","本关强化",-120,385,178,()=>book.SelectPage(book.Boons),out book.BoonsTitle);
+            var heading=Label("成长",68,-647,385,178,new Color32(255,216,141,255));
+            heading.fontStyle=FontStyle.Bold;
+            heading.gameObject.AddComponent<GildedTitle>();
+            book.SkillsTab=Action("SkillsTab","技能库",-497,385,164,out book.SkillsTitle);
+            book.GearTab=Action("GearTab","装备锻造",-312,385,178,out book.GearTitle);
+            book.BoonsTab=Action("BoonsTab","本关强化",-120,385,178,out book.BoonsTitle);
             book.Wallet=Label("",28,243,385,464,mint,right);
             book.Wallet.resizeTextForBestFit=true;
             book.Wallet.resizeTextMinSize=20;
             book.Wallet.resizeTextMaxSize=28;
             book.Wallet.horizontalOverflow=HorizontalWrapMode.Wrap;
-            Action("CloseBook","返回战场    K",630,385,244,close,out _);
+            book.Close=Action("CloseBook","返回战场    K",630,385,244,out _);
             Slab(root,middle,0,310,1504,2,new Color32(178,200,217,42));
 
-            book.HeroIcon=Glyph(root,"hero",middle,-708,220,90,mint);
-            book.HeroLine=Label("",34,-129,242,1030,ivory);
-            book.Bonus=Label("",23,-129,190,1030,muted);
-            book.Promote=Action("Promote","",573,220,358,book.PromoteHero,out book.PromoteCaption);
+            var portrait=Art(root,"row",-536,-13,442,642);
+            book.Portrait=portrait.gameObject;
+            book.HeroIcon=Art(portrait.transform,"knight",0,144,395,314);
+            book.HeroLine=Label("",28,-536,-109,404,ivory,center);
+            book.HeroLine.lineSpacing=1.1f;
+            book.Bonus=Label("",21,-536,-203,416,muted,center);
+            book.Promote=Action("Promote","",-536,-272,355,out book.PromoteCaption);
 
-            book.Footer=Label("",23,-237,-401,1030,muted);
-            book.Exchange=Action("Exchange","2 晶石换 15 经验",573,-401,358,book.Convert,out _);
+            book.Footer=Label("",23,-195,-391,975,muted);
+            book.Exchange=Action("Exchange","2 晶石换 15 经验",560,-391,350,out _);
             var frame=root;
             root=book.Skills=CreateRect(frame,"Skills",Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
-            string[] icons={"fire","frost","sun","heal"};
             string[] detail={"震击周围敌人\n引爆 7 米内的地刺","周围敌人减速 70%\n石卫护甲减半","轰击 10 米内最近的敌人\n并波及目标周围","立即恢复自身生命\n满血时不消耗冷却"};
             for(int i=0;i<HeroProgress.Count;i++)
             {
-                int slot=i;
-                float x=(i-1.5f)*382;
+                float y=216-i*162;
                 Color color=ArtColors[i];
-                var card=Detail(root,"face",middle,x,-102,358,472,Surface);
-                card.type=Image.Type.Sliced;
-                Paint(card,()=>Color.Lerp(Surface,color,.12f));
-                Glyph(root,icons[i],middle,x+98,51,124,color);
-                var key=Detail(root,"face",middle,x-119,77,56,48,color);
-                key.type=Image.Type.Sliced;
-                Label(HeroProgress.Keys[i].ToString(),26,x-119,77,56,ink,center).fontStyle=FontStyle.Bold;
-                Label(HeroProgress.Names[i],40,x,6,294,ivory).fontStyle=FontStyle.Bold;
-                book.Rank[i]=Label("",22,x-34,77,88,color);
-                Label(detail[i],23,x,-66,294,muted).lineSpacing=1.15f;
-                book.Detail[i]=Label("",23,x,-178,294,color);
-                book.Detail[i].lineSpacing=1.15f;
-                book.Buy[i]=Action("Train"+i,"",x,-273,294,()=>book.Train(slot),out book.BuyCaptions[i]);
+                Art(root,"row",227,y,1056,153);
+                Art(root,"art"+i,-211,y,135,135);
+                Label(HeroProgress.Keys[i]+"   "+HeroProgress.Names[i],34,26,y+32,300,ivory).fontStyle=FontStyle.Bold;
+                book.Rank[i]=Label("",23,167,y+32,110,color);
+                Label(detail[i],21,31,y-29,310,muted);
+                book.Detail[i]=Label("",20,349,y,305,color);
+                book.Buy[i]=Action("Train"+i,"",604,y,252,out book.BuyCaptions[i]);
             }
             root=book.Gear=CreateRect(frame,"Gear",Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
-            string[] emblems={"sword","shield","crystal"};
+            string[] emblems={"stat4","stat5","gem"};
             string[] notes={"普攻、横扫与反击均受益","存活时强化也能增加当前生命","完美格挡后，反击额外增伤"};
             for(int i=0;i<HeroProgress.GearNames.Length;i++)
             {
-                int slot=i;
-                float x=(i-1)*510;
-                var card=Detail(root,"face",middle,x,-102,484,472,Surface);
-                card.type=Image.Type.Sliced;
-                Paint(card,()=>Color.Lerp(Surface,Highlight,.075f));
-                var sigil=Glyph(root,emblems[i],middle,x-154,37,106,mint);
-                Paint(sigil,()=>Highlight);
-                Label(HeroProgress.GearNames[i],39,x+68,58,324,ivory).fontStyle=FontStyle.Bold;
+                float y=195-i*210;
+                Art(root,"row",227,y,1056,194);
+                Art(root,emblems[i],-198,y,115,115);
+                Label(HeroProgress.GearNames[i],36,100,y+47,424,ivory).fontStyle=FontStyle.Bold;
                 for(int tier=0;tier<HeroProgress.GearCap;tier++)
-                    book.Marks[i,tier]=Slab(root,middle,x-51+tier*98,-3,88,9,muted);
-                Label(notes[i],23,x,-76,414,muted,center);
-                book.GearLine[i]=Label("",30,x,-158,432,ivory,center);
-                book.ForgeButtons[i]=Action("Forge"+i,"",x,-269,408,()=>book.Forge(slot),out book.ForgeTitles[i]);
+                    book.Marks[i*HeroProgress.GearCap+tier]=Slab(root,middle,-62+tier*98,y+4,88,9,muted);
+                Label(notes[i],22,98,y-43,420,muted);
+                book.GearLine[i]=Label("",24,486,y+45,443,ivory,center);
+                book.ForgeButtons[i]=Action("Forge"+i,"",486,y-41,368,out book.ForgeTitles[i]);
             }
             root=book.Boons=CreateRect(frame,"Boons",Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
             for(int i=0;i<3;i++)
@@ -113,7 +106,7 @@ namespace Game.Boot
                 var color=BoonPanel.Colors[i];
                 var strip=Detail(root,"face",middle,x,218,487,126,Surface);
                 strip.type=Image.Type.Sliced;
-                Paint(strip,()=>Color.Lerp(Surface,color,.09f));
+                Skin(strip,"row");
                 book.Paths[i]=Label("",25,x,244,460,color,center);
                 book.Paths[i].fontStyle=FontStyle.Bold;
                 Label(BoonPanel.EvolutionDetails[i],21,x,193,460,ivory,center);
@@ -121,12 +114,12 @@ namespace Game.Boot
             book.Empty=CreateRect(root,"Empty",Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
             root=book.Empty;
             string[] styles={"点燃敌人，炮火引爆","剑击与飞箭引出连锁闪电","完美格挡，强化身边的塔"};
-            string[] symbols={"fire","bow","shield"};
+            string[] symbols={"art0","art1","stat5"};
             for(int i=0;i<3;i++)
             {
                 float x=(i-1)*508;
                 var color=BoonPanel.Colors[i];
-                Glyph(root,symbols[i],middle,x,19,102,color);
+                Art(root,symbols[i],x,19,127,127);
                 Label(BoonPanel.Schools[i],34,x,-80,456,color,center).fontStyle=FontStyle.Bold;
                 Label(styles[i],24,x,-142,456,ivory,center);
             }
@@ -136,7 +129,7 @@ namespace Game.Boot
                 float y=91-i*97;
                 var row=book.Rows[i]=new SkillBook.RunRow();
                 var strip=Detail(book.Boons,"face",middle,0,y,1504,88,Surface);
-                strip.type=Image.Type.Sliced;
+                Skin(strip,"row");
                 root=row.Root=strip.transform;
                 row.Icon=Glyph(root,"fire",middle,-695,0,60,ivory);
                 row.Title=Label("",27,-515,0,256,ivory);
@@ -149,24 +142,29 @@ namespace Game.Boot
         }
     }
 
+    [System.Serializable]
     internal sealed class SkillBook
     {
-        readonly Canvas panel;
-        readonly GraphicRaycaster clicks;
+        [SerializeField] Canvas panel;
+        internal GameObject Root=>panel.gameObject;
+        public Button Close;
+        [SerializeField] GraphicRaycaster clicks;
         int lastXP=-1,lastCrystals=-1,lastLevel=-1;
         Game.Data.HeroConfig lastConfig;
-        readonly int[] lastRanks=new int[HeroProgress.Count];
+        int[] lastRanks;
         const string Help="战斗已暂停    ·    进度自动保存    ·    Esc 返回";
-        readonly System.Action confirm;
+        System.Action confirm;
         HeroController hero;
+        public GameObject Portrait;
         public Text Wallet,HeroLine,Bonus,Footer,PromoteCaption;
         public Image HeroIcon;
-        public readonly Text[] Paths=new Text[3];
-        public readonly Text[] BuyCaptions=new Text[HeroProgress.Count];
+        public Text[] Paths=new Text[3];
+        public Text[] BuyCaptions=new Text[HeroProgress.Count];
         public Button Promote,Exchange;
         public Transform Skills,Gear,Boons,Empty;
         public Button SkillsTab,GearTab,BoonsTab;
         public Text SkillsTitle,GearTitle,BoonsTitle;
+        [System.Serializable]
         internal sealed class RunRow
         {
             public Transform Root;
@@ -174,27 +172,44 @@ namespace Game.Boot
             public Text Title,Condition,Value,Count;
         }
         // 每关六波，最后一波直接结算。
-        internal readonly RunRow[] Rows=new RunRow[5];
-        public readonly Button[] ForgeButtons=new Button[HeroProgress.GearNames.Length];
-        public readonly Text[] GearLine=new Text[HeroProgress.GearNames.Length],ForgeTitles=new Text[HeroProgress.GearNames.Length];
-        public readonly Image[,] Marks=new Image[HeroProgress.GearNames.Length,HeroProgress.GearCap];
+        [SerializeField] internal RunRow[] Rows=new RunRow[5];
+        public Button[] ForgeButtons=new Button[HeroProgress.GearNames.Length];
+        public Text[] GearLine=new Text[HeroProgress.GearNames.Length],ForgeTitles=new Text[HeroProgress.GearNames.Length];
+        public Image[] Marks=new Image[HeroProgress.GearNames.Length*HeroProgress.GearCap];
         static readonly string[] Attributes={"普攻","生命上限","反击额外伤害"};
         public Text[] Rank=new Text[HeroProgress.Count],Detail=new Text[HeroProgress.Count];
         public Button[] Buy=new Button[HeroProgress.Count];
         public bool Visible=>panel && panel.isActiveAndEnabled;
         public bool Available=>panel && clicks;
-        public SkillBook(GameObject panel,System.Action confirm)
+        public SkillBook(GameObject panel)
         {
             this.panel=panel.AddComponent<Canvas>();
             clicks=panel.AddComponent<GraphicRaycaster>();
+        }
+        internal void Connect(UnityEngine.Events.UnityAction close,System.Action confirm)
+        {
             this.confirm=confirm;
+            lastLevel=lastCrystals=lastXP=-1;
+            lastRanks=new int[HeroProgress.Count];
+            Close.onClick.AddListener(close);
+            Promote.onClick.AddListener(PromoteHero);
+            Exchange.onClick.AddListener(Convert);
+            SkillsTab.onClick.AddListener(()=>SelectPage(Skills));
+            GearTab.onClick.AddListener(()=>SelectPage(Gear));
+            BoonsTab.onClick.AddListener(()=>
+            {
+                if(Boons.gameObject.activeSelf)runPage++;
+                SelectPage(Boons);
+            });
+            for(int i=0;i<Buy.Length;i++){int index=i;Buy[i].onClick.AddListener(()=>Train(index));}
+            for(int i=0;i<ForgeButtons.Length;i++){int index=i;ForgeButtons[i].onClick.AddListener(()=>Forge(index));}
         }
         public void Show(HeroController owner)
         {
             if (!Available) return;
             if (!panel.gameObject.activeSelf) panel.gameObject.SetActive(true);
             hero=owner;
-            lastXP=-1; // 重新打开时同步菜单所选配色。
+            lastLevel=lastXP=-1; // 同步本关强化后的技能范围、冷却与价格。
             SelectPage(Skills);
             panel.enabled=true;
             clicks.enabled=true;
@@ -205,20 +220,24 @@ namespace Game.Boot
             {
                 bool active=target==page;
                 target.gameObject.SetActive(active);
-                tab.image.color=active?UiBuilder.Highlight:UiBuilder.Raised;
-                label.color=active?UiBuilder.Raised:UiBuilder.Highlight;
+                UiBuilder.Skin(tab.image,active?"ember":"slate");
+                label.color=active?new Color32(63,24,9,255):UiBuilder.Highlight;
             }
             Tab(Skills,SkillsTab,SkillsTitle);
             Tab(Gear,GearTab,GearTitle);
             Tab(Boons,BoonsTab,BoonsTitle);
-            HeroIcon.gameObject.SetActive(page!=Boons);
+            Portrait.SetActive(page!=Boons);
             HeroLine.gameObject.SetActive(page!=Boons);
             Bonus.gameObject.SetActive(page!=Boons);
             Promote.gameObject.SetActive(page!=Boons);
             if(page==Boons)RefreshRun();
-            Refresh(page==Boons?$"本关已选 {hero.Boons.Picks} 次    ·    可混搭，单项最高三级    ·    重开或换关后清空":
-                page==Gear?"三件装备同时生效    ·    每件可强化三级    ·    仅限战役":Help);
+            else {runPage=0;BoonsTitle.text="本关强化";}
+            string summary=hero.Boons.Active!=Fusion.None ? BoonPanel.FusionText(hero.Boons.Active,hero.Boons.Picks<=5) :
+                $"已选 {hero.Boons.Picks} 次   ·   混搭流派可发现隐藏融合   ·   重开或换关后清空";
+            Refresh(page==Boons?summary:
+                page==Gear?"三件装备同时生效    ·    每件可强化三级    ·    首领试炼除外":Help);
         }
+        int runPage;
         void RefreshRun()
         {
             Empty.gameObject.SetActive(hero.Boons.Picks==0);
@@ -228,21 +247,30 @@ namespace Game.Boot
                 string state=rank>=2?"已解锁":$"{rank} / 2";
                 Paths[i].text=$"{BoonPanel.Schools[i]}   {state}    ·    {BoonPanel.Evolutions[i]}";
             }
-            int n=0;
+            int count=0;
+            for(int id=0;id<RunBoons.Count;id++)if(hero.Boons.Rank(id)>0)count++;
+            int pages=Mathf.Max(1,(count+Rows.Length-1)/Rows.Length);
+            runPage%=pages;
+            BoonsTitle.text=pages>1?$"强化 {runPage+1}/{pages} →":"本关强化";
+            int n=0,skip=runPage*Rows.Length;
             for(int id=0;id<RunBoons.Count && n<Rows.Length;id++)
             {
                 int level=hero.Boons.Rank(id);
                 if(level==0)continue;
+                if(skip>0){skip--;continue;}
                 var row=Rows[n++];
                 row.Root.gameObject.SetActive(true);
-                var color=BoonPanel.Colors[id/4];
-                row.Root.GetComponent<Image>().color=Color.Lerp(UiBuilder.Surface,color,.1f);
-                row.Icon.sprite=UiBuilder.BoonIcon(BoonPanel.Icons[id]);
-                row.Icon.color=row.Title.color=row.Value.color=color;
-                row.Title.text=$"{BoonPanel.NameOf(id)}   Lv.{level}";
-                row.Condition.text=BoonPanel.Descriptions[id];
-                row.Value.text=BoonPanel.Bonus(id,level);
-                row.Count.text=$"触发  {hero.RunHits(id)} 次";
+                ref readonly var item=ref BoonCatalog.Get(id);
+                int tier=(int)item.Quality;
+                var color=BoonPanel.QualityColors[tier];
+                row.Root.GetComponent<Image>().color=Color.Lerp(Color.white,color,.15f);
+                row.Icon.sprite=UiBuilder.BoonIcon(item.Icon);
+                row.Icon.color=BoonPanel.Colors[item.School];
+                row.Title.color=row.Value.color=color;
+                row.Title.text=$"{BoonPanel.Qualities[tier]}  {item.Name}  Lv.{level}";
+                row.Condition.text=item.Description;
+                row.Value.text=item.Bonus(level);
+                row.Count.text=$"{BoonPanel.Schools[item.School]}\n触发 {hero.RunHits(id)} 次";
             }
             for(;n<Rows.Length;n++)Rows[n].Root.gameObject.SetActive(false);
         }
@@ -283,7 +311,7 @@ namespace Game.Boot
         static void Offer(Button button,Text caption,string verb,int cost,int balance,bool priceChanged)
         {
             button.interactable=cost>0 && balance>=cost;
-            button.image.color=button.interactable?UiBuilder.Highlight:new Color32(90,90,104,255);
+            UiBuilder.Skin(button.image,button.interactable?"gold":"iron");
             caption.color=cost<0?UiBuilder.Highlight:button.interactable?new Color32(13,26,36,255):new Color32(192,207,222,255);
             if(priceChanged) caption.text=cost<0?"已满级":$"{verb}   {cost} 经验";
         }
@@ -305,13 +333,13 @@ namespace Game.Boot
                 {
                     int rank=p.GearRank(i);
                     for(int t=0;t<HeroProgress.GearCap;t++)
-                        Marks[i,t].color=t<rank?UiBuilder.Highlight:new Color32(93,97,110,255);
+                        Marks[i*HeroProgress.GearCap+t].color=t<rank?UiBuilder.Highlight:new Color32(93,97,110,255);
                     string next=rank==HeroProgress.GearCap?"":$"   →   +{p.GearBonus(i)+HeroProgress.GearSteps[i]}";
                     GearLine[i].text=$"{Attributes[i]}   +{p.GearBonus(i)}{next}";
                     Offer(ForgeButtons[i],ForgeTitles[i],"强化",p.GearCost(i),p.XP,true);
                 }
             }
-            HeroLine.text=$"英雄  Lv.{p.Level}     生命上限  {hero.MaxHealth}     普攻  {hero.AttackPower:0}     反击  {hero.CounterDamage}";
+            HeroLine.text=$"守望者  Lv.{p.Level}\n生命上限  {hero.MaxHealth}\n普攻  {hero.AttackPower:0}     反击  {hero.CounterDamage}";
             Bonus.text=p.LevelCost<0?"英雄已满级":$"下一级    生命上限 +{HeroProgress.HealthStep}     普攻 +{HeroProgress.AttackStep}";
             if(levelChanged || xpChanged)
                 Offer(Promote,PromoteCaption,"升级英雄",p.LevelCost,p.XP,levelChanged);
@@ -325,7 +353,7 @@ namespace Game.Boot
                 if(!changed) continue;
                 lastRanks[i]=rank;
                 Rank[i].text=rank==0?"未学":"Lv."+rank;
-                var art=HeroProgress.Stats(hero.Config,i,rank+1);
+                var art=hero.SkillStats(i,rank+1);
                 string power=i==0?Mathf.RoundToInt(art.Power*1.6f).ToString():art.Power.ToString("0");
                 string info=i==3?$"恢复 {power}":$"伤害 {power}   范围 {art.Radius:0.#} 米";
                 string duration=i==1?$"持续 {art.Duration} 秒     ":"";

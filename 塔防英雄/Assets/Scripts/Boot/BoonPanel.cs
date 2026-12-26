@@ -6,7 +6,7 @@ namespace Game.Boot
 {
     public static partial class UiBuilder
     {
-        internal static BoonPanel BuildBoons(Transform canvas, Font font, System.Action<int> select)
+        internal static BoonPanel BuildBoons(Transform canvas, Font font)
         {
             var mid=Vector2.one*.5f;
             var veil=CreateImage(canvas,"BoonPanel",new Color32(7,10,16,197));
@@ -27,22 +27,20 @@ namespace Game.Boot
                 return label;
             }
 
-            Label(root,"Title","选择强化",54,-649,390,258,white,left).fontStyle=FontStyle.Bold;
+            Label(root,"Title","选择强化",54,-635,390,258,Highlight,left).fontStyle=FontStyle.Bold;
             panel.Guide=Label(root,"Guide","",25,-55,388,900,pale,left);
             panel.Wave=Label(root,"Wave","",32,598,390,360,Highlight,right);
             Slab(root,mid,0,322,1556,2,new Color32(200,204,215,42));
             for(int i=0;i<panel.Cards.Length;i++)
             {
-                int slot=i;
                 var c=panel.Cards[i]=new BoonPanel.Card();
                 var button=CreateButton(root,"Pick"+i,"",font,Color.white,white,out c.Title);
-                button.onClick.AddListener(()=>select(slot));
                 Place(button,mid,(i-1)*528,0,500,586);
                 var card=button.transform;
                 c.Face=button.image;
                 c.School=Label(card,"School","",26,-115,238,198,white,left);
                 c.Level=Label(card,"Level","",24,115,238,198,pale,right);
-                c.Ring=Glyph(card,"ring",mid,0,132,132,Color.white);
+                c.Ring=Art(card,"tablet",0,132,137,144);
                 c.Icon=Glyph(card,"fire",mid,0,132,79,Color.white);
                 Place(c.Title,mid,0,27,448,68);
                 c.Title.fontSize=42;
@@ -52,7 +50,7 @@ namespace Game.Boot
                 c.Bonus=Label(card,"Bonus","",27,0,-123,450,white);
                 c.Evolution=Label(card,"Evolution","",21,0,-168,448,pale);
                 c.Action=Detail(card,"face",mid,0,-228,422,68,Color.white);
-                c.Action.type=Image.Type.Sliced;
+                Skin(c.Action,"gold");
                 Label(card,"Key",$"[ {i+1} ]    选择",26,0,-228,422,Ink).fontStyle=FontStyle.Bold;
             }
             Slab(root,mid,0,-322,1556,2,new Color32(200,204,215,42));
@@ -70,8 +68,10 @@ namespace Game.Boot
         internal static Sprite BoonIcon(string id)=>Ornament(id);
     }
 
+    [System.Serializable]
     internal sealed class BoonPanel
     {
+        [System.Serializable]
         internal sealed class Card
         {
             public Image Face,Icon,Ring,Action;
@@ -85,91 +85,97 @@ namespace Game.Boot
         internal static readonly Color[] Colors={
             new Color32(255,157,91,255),new Color32(111,213,255,255),new Color32(255,213,123,255)
         };
-        static readonly string[] Names={
-            "燃刃","余烬迸裂","引燃炮弹","重炮装药",
-            "引雷剑","跃电箭","雷霆回击","裂地惊雷",
-            "震荡壁垒","战鼓齐鸣","破阵一击","守望战旗"
+        internal static readonly string[] Qualities={"普通","稀有","史诗","传说"};
+        internal static readonly Color[] QualityColors={
+            new Color32(223,224,231,255),new Color32(110,205,255,255),
+            new Color32(223,158,255,255),new Color32(255,195,69,255)
         };
-        internal static readonly string[] Icons={
-            "fire","sun","cannon","cannon","sword","bow","shield","sun","shield","wave","sword","gate"
+        static readonly (Fusion id,string title,string effect)[] Fusions={
+            (Fusion.Triad,"三相共鸣","全塔攻速 +10%"),
+            (Fusion.ThunderShell,"雷火轰鸣","炮击连锁 2 人，各 10 雷伤"),
+            (Fusion.ColdFire,"寒焰蚀骨","全塔对减速目标伤害 +5"),
+            (Fusion.StormGuard,"霜电之矢","箭塔减速 25%，持续 1.5 秒")
         };
-        internal static readonly string[] Descriptions={
-            "普攻与横扫点燃敌人\n燃烧持续 3 秒",
-            "敌人死亡时爆炸\n波及 2.5 米内的其他敌人",
-            "炮塔溅射点燃敌人 3 秒\n引爆已燃目标并刷新燃烧",
-            "提高所有炮塔的基础伤害\n每次炮击均生效",
-            "普攻或横扫命中主目标时\n连锁至 4 米内另外 2 名敌人",
-            "箭塔命中敌人时\n连锁至 4 米内另外 2 名敌人",
-            "反击命中敌人时\n连锁至 4 米内另外 3 名敌人",
-            "按 Q 施放裂地\n对范围内的敌人追加雷伤",
-            "完美格挡时释放冲击波\n击中 4 米内的敌人",
-            "完美格挡时强化 6 米内的塔\n持续 5 秒",
-            "完美格挡后追加反击伤害\n松开右键，按左键反击",
-            "英雄存活时\n强化身边 6 米内的防御塔"
-        };
-        internal static string Bonus(int id,int level)
+
+        internal static string FusionText(Fusion active,bool details)
         {
-            switch(id)
+            string text="";
+            foreach(var f in Fusions)
             {
-                case 0:return $"每秒 {4*level} 点火伤";
-                case 1:return $"爆炸伤害 {10*level}";
-                case 2:return $"每秒 {4*level} 火伤   ·   引爆 {10*level} 伤害";
-                case 3:return $"炮塔基础伤害 +{6*level}";
-                case 4:return $"每个目标 {6*level} 点雷伤";
-                case 5:return $"每个目标 {5*level} 点雷伤";
-                case 6:return $"每个目标 {14*level} 点雷伤";
-                case 7:return $"裂地雷伤 +{16*level}";
-                case 8:return $"冲击波伤害 {18*level}";
-                case 9:return $"防御塔基础伤害 +{5*level}";
-                case 10:return $"反击伤害 +{18*level}";
-                default:return $"防御塔基础伤害 +{3*level}";
+                if((active&f.id)==0)continue;
+                if(text.Length>0)text+="    /    ";
+                text+=f.title;
+                if(details)text+="  "+f.effect;
+            }
+            return text;
+        }
+
+        [SerializeField] GameObject root;
+        public GameObject Root=>root;
+        internal void Connect(System.Action<int> select)
+        {
+            for(int i=0;i<Cards.Length;i++)
+            {
+                int slot=i;
+                Cards[i].Face.GetComponent<Button>().onClick.AddListener(()=>select(slot));
             }
         }
-        public static string NameOf(int id)=>Names[id];
-        readonly GameObject root;
-        internal readonly Card[] Cards=new Card[3];
-        internal Text Wave,Count,Inventory,Guide;
+        [SerializeField] internal Card[] Cards=new Card[3];
+        public Text Wave,Count,Inventory,Guide;
 
         public BoonPanel(GameObject rootObject){root=rootObject;}
         public void Hide()=>root.SetActive(false);
         public static string InventoryText(RunBoons run)
         {
+            if(run.Picks>5)
+                return $"{run.Picks} 次    ·    {Schools[0]} {run.SchoolRank(0)}    /    {Schools[1]} {run.SchoolRank(1)}    /    {Schools[2]} {run.SchoolRank(2)}"+
+                    (run.Active==Fusion.None?"":"    ·    "+FusionText(run.Active,false));
             var list=new System.Text.StringBuilder();
             for(int id=0;id<RunBoons.Count;id++)
             {
                 int rank=run.Rank(id);
                 if(rank==0)continue;
                 if(list.Length>0)list.Append("     ");
-                list.Append(Names[id]).Append(" ×").Append(rank);
+                list.Append(BoonCatalog.Get(id).Name).Append(" ×").Append(rank);
             }
+            if(run.Active!=Fusion.None)list.Append("     融合 · ").Append(FusionText(run.Active,false));
             return list.ToString();
         }
-        public void Show(RunBoons run,int cleared,int total,string preview)
+        public void Show(RunBoons run,int cleared,int total,string preview,WaveManager waves=null)
         {
-            Guide.text=string.IsNullOrEmpty(preview)?"任选一项，流派可混搭    ·    仅本关生效":preview;
+            Guide.text=string.IsNullOrEmpty(preview)?"任选一项，仅本关生效    ·    混搭流派可发现隐藏融合":preview;
             Guide.color=string.IsNullOrEmpty(preview)?new Color32(194,199,212,255):UiBuilder.Highlight;
-            Wave.text=$"第 {cleared} / {total} 波已清空";
+            Wave.text=waves && waves.Endless ? $"无尽  ·  守住 {cleared} 波" : $"第 {cleared} / {total} 波已清空";
             Count.text=$"本关已选   {run.Picks}";
-            Inventory.text=run.Picks>0?InventoryText(run):$"点击卡片或按数字键 1 / 2 / 3 选择。相同强化最多叠加 {RunBoons.Cap} 级。";
+            Inventory.text=run.Picks>0?InventoryText(run):$"点击或按 1 / 2 / 3 选择     ·     {RunBoons.Count} 种强化，单项最高 {RunBoons.Cap} 级     ·     普通 / 稀有 / 史诗 / 传说";
+            if(cleared>0 && (cleared<total || (waves && waves.Endless)))
+                Inventory.text+="\n"+(waves ? waves.PressureAt(cleared) : WavePressure.At(cleared)).Preview;
             for(int slot=0;slot<Cards.Length;slot++)
             {
-                int id=run.Offer(slot),rank=run.Rank(id);
+                int id=run.Offer(slot);
                 var c=Cards[slot];
-                var color=Colors[id/4];
-                c.Face.color=Color.Lerp(UiBuilder.Surface,color,.13f);
-                c.School.color=c.Icon.color=c.Action.color=c.Bonus.color=color;
-                c.Ring.color=Color.Lerp(UiBuilder.Surface,color,.38f);
-                c.School.text=Schools[id/4];
-                c.Level.text=rank==0?"新强化   Lv.1":$"Lv.{rank}   →   Lv.{rank+1}";
-                c.Icon.sprite=UiBuilder.BoonIcon(Icons[id]);
-                c.Title.text=Names[id];
-                c.Description.text=Descriptions[id];
-                c.Bonus.text=Bonus(id,rank+1);
-                int school=id/4;
+                c.Face.gameObject.SetActive(id>=0);
+                if(id<0)continue;
+                int rank=run.Rank(id);
+                ref readonly var item=ref BoonCatalog.Get(id);
+                int school=item.School,tier=(int)item.Quality;
+                var color=QualityColors[tier];
+                c.Face.color=Color.Lerp(Color.white,color,.28f);
+                c.School.color=c.Icon.color=Colors[school];
+                c.Level.color=c.Title.color=c.Bonus.color=color;
+                c.Ring.color=Color.Lerp(Color.white,color,.55f);
+                c.School.text=Schools[school];
+                c.Level.text=Qualities[tier]+(rank==0?"   Lv.1":$"   Lv.{rank} → {rank+1}");
+                c.Icon.sprite=UiBuilder.BoonIcon(item.Icon);
+                c.Title.text=item.Name;
+                c.Description.text=item.Description;
+                c.Bonus.text=item.Bonus(rank+1);
                 int count=run.SchoolRank(school);
-                c.Evolution.text=count==0?$"本派选 2 次，三级{Towers[school]}可进化":
+                bool secret=run.PreviewFusion(school)!=Fusion.None;
+                c.Evolution.text=secret ? (count==1?$"隐藏融合 ？  +  {Evolutions[school]}":"选后发现隐藏融合 ？") :
+                    count==0?$"本派选 2 次，三级{Towers[school]}可进化":
                     count==1?$"选后解锁   ·   三级{Towers[school]}进化为{Evolutions[school]}":$"已解锁   ·   {Evolutions[school]}";
-                c.Evolution.color=count==1?color:new Color32(194,199,212,255);
+                c.Evolution.color=secret?UiBuilder.Highlight:count==1?Colors[school]:new Color32(194,199,212,255);
             }
             root.transform.SetAsLastSibling();
             root.SetActive(true);

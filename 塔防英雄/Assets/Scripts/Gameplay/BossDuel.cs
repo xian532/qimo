@@ -405,7 +405,7 @@ namespace Game.Gameplay
         }
 
         int Power(HeroController hero,float strength) =>
-            DamageResolver.Resolve(actor.Config.AttackDamage,strength,
+            DamageResolver.Resolve(actor.AttackPower,strength,
                 0,1-hero.GetAuraAttackReduction(actor.transform.position),0);
 
         void Resolve(HeroController hero,float overdue)

@@ -136,6 +136,7 @@ namespace Game.Editor
             SetObjectRef(bootstrap, "_hero", hero);
             SetObjectRef(bootstrap, "_introDirector", director);
 
+            SceneCanvasEditor.Ensure(scene);
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, ScenePath);
 

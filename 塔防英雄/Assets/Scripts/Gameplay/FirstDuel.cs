@@ -153,7 +153,7 @@ namespace Game.Gameplay
                 GameEvents.RaiseEnemyImpact(EnemyFlash.Ram,center,actor.transform.position,HalfLane,actor.transform);
                 return;
             }
-            if (obstruction && obstruction.IsAlive) obstruction.TakeDamage(actor.Config.AttackDamage);
+            if (obstruction && obstruction.IsAlive) obstruction.TakeDamage(Mathf.RoundToInt(actor.AttackPower));
             obstruction = null;
             recovery = .72f;
             cooldown = recovery + .58f;

@@ -25,6 +25,7 @@ namespace Game.Presentation
             int begin=OtherStart,end=accents.Length;
             float life=.48f;
             if(kind==Ignite){begin=BurnStart;end=RallyStart;life=3.05f;}
+            else if(kind==DeathBurst || kind==Detonation){begin=BurstStart;end=OtherStart;life=.36f;}
             else if(kind==Rally){begin=RallyStart;end=ShotStart;life=scale;}
             else if(kind<=FrostField){begin=ShotStart;end=ArcStart;life=scale+.24f;}
             else if(kind==Lightning){begin=ArcStart;end=BurstStart;life=scale+.09f;}
@@ -65,7 +66,8 @@ namespace Game.Presentation
                 else if(i<ShotStart)Drums(m,age);
                 else if(i<ArcStart)Missile(m,age,t);
                 else if(i<BurstStart)Fork(m,t);
-                else if(i<OtherStart)Explosion(m,t);
+                else if(i<OtherStart && m.kind!=DeathBurst && m.kind!=Detonation)Explosion(m,t);
+                else if(m.kind==Lightning)Fork(m,t);
                 else Command(m,t);
             }
         }

@@ -26,19 +26,56 @@ namespace Game.Gameplay
         public LevelConfig Level => _level;
         public int CurrentWaveIndex => _currentWaveIndex;
         public int WaveCount => _level != null ? _level.WaveCount : 0;
+        // 无尽沿用地图配置的周期长度，CurrentWaveIndex 始终是本局绝对波序。
+        public DefenseMode Mode { get; private set; }
+        public bool Endless => Mode==DefenseMode.Endless;
+        public bool Challenge => Mode==DefenseMode.Challenge;
+        bool FullBossPressure => Challenge || (Endless && CurrentWaveIndex>=WaveCount);
+        public int ClearedWaves { get; private set; }
+        int Slot(int index) => Endless && WaveCount>0 ? index%WaveCount : index;
+        public bool IsBossWave(int index)
+        {
+            int slot=Slot(index);
+            return slot>=0 && slot<WaveCount && _level.Waves[slot].IsBoss;
+        }
+        public WavePressure PressureAt(int index)
+        {
+            if(Challenge)return WavePressure.Peak;
+            return Endless ? WavePressure.Endless(index,WaveCount,_level.LevelId) : WavePressure.At(index,_level.LevelId);
+        }
+        WaveDefinition WaveAt(int index)
+        {
+            var source=_level.Waves[Slot(index)];
+            if(!Endless || index<WaveCount)return source;
+            // 后续轮次加兵，保留地图特有的首领数量、出场顺序与喘息波。
+            int round=index/WaveCount;
+            var groups=new List<WaveComposition>();
+            foreach(var group in source.Composition)
+            {
+                if(group.EnemyId=="boss"){groups.Add(group);continue;}
+                int added=Mathf.Min(round,source.IsBreather?3:6);
+                groups.Add(new WaveComposition(group.EnemyId,group.Count+added,group.SpawnInterval,group.FirstDelay));
+            }
+            if(!source.IsBreather && !source.IsBoss)
+            {
+                bool flank=(round+Slot(index))%2==1;
+                groups.Add(new WaveComposition(flank?"runner":"brute",Mathf.Min(round,5)+(flank?3:1),flank ? .48f : .82f,.6f));
+            }
+            return new WaveDefinition(source.Label,groups.ToArray(),source.IsBreather,source.IsBoss);
+        }
         public bool WaveActive => _waveActive;
         public int AliveEnemyCount => _aliveEnemies;
         public int PendingEnemyCount { get; private set; }
         // 在开战时决定两场不同的奇遇，查看预告或从暂停返回都不会重新抽取。
         enum Encounter { None, Supplies, Tailwind, Frost }
         Encounter first,second;
-        static bool EliteWave(int index)=>index==3 || index==5;
-        Encounter EventAt(int index)=>index==2?first:index==4?second:Encounter.None;
+        bool EliteWave(int index)=>Slot(index)==3 || Slot(index)==5;
+        Encounter EventAt(int index)=>Slot(index)==2?first:Slot(index)==4?second:Encounter.None;
         public string NextWaveNotice=>Notice(_currentWaveIndex+1);
         public string CurrentNotice=>Notice(_currentWaveIndex);
         string Notice(int index)
         {
-            if (_level && index >= 0 && index < WaveCount && _level.Waves[index].IsBoss)
+            if (IsBossWave(index))
             {
                 var form = BossRoster.ForLevel(_level.LevelId);
                 return BossRoster.Name(form) + "    ·    " + BossRoster.Brief(form) + (EliteWave(index) ? "    /    金冠先锋同行" : "");
@@ -86,8 +123,10 @@ namespace Game.Gameplay
             GameEvents.RaiseGoldChanged(Mathf.Min(20,Mathf.CeilToInt(Preparation*2)));
             Preparation=0;
         }
-        public void BeginLevel()
+        public void BeginLevel(DefenseMode mode=DefenseMode.Campaign)
         {
+            Mode=mode;
+            ClearedWaves=0;
             Debug.Log($"[WaveManager] BeginLevel：实例 {GetInstanceID()}，波次数 {(_level != null ? _level.WaveCount : 0)}。");
             _currentWaveIndex = -1;
             var random=new System.Random(System.Guid.NewGuid().GetHashCode());
@@ -98,18 +137,19 @@ namespace Game.Gameplay
 
         private IEnumerator RunLevel()
         {
-            if (_level == null) yield break;
+            if (!_level || WaveCount==0) yield break;
 
-            int waveCount = _level.WaveCount;
-            for (int i = 0; i < waveCount; i++)
+            string waveCount = Endless ? "无尽" : WaveCount.ToString();
+            for (int i = 0; Endless || i < WaveCount; i++)
             {
                 _currentWaveIndex = i;
+                var wave=WaveAt(i);
 
                 // 整备期到账，玩家可以在提前开波前使用补给。
                 var encounter=EventAt(i);
                 if(encounter==Encounter.Supplies)GameEvents.RaiseGoldChanged(50);
                 if(encounter!=Encounter.None)Debug.Log($"[Encounter] 第 {i+1} 波  {encounter}");
-                GameEvents.RaiseWavePreview(BuildPreviewText(i));
+                GameEvents.RaiseWavePreview(BuildPreviewText(i,wave));
                 GameEvents.RaiseBattleStateChanged(BattleState.WavePreview);
                 Preparation=Mathf.Max(i==0?15f:7f,_level.WavePreviewSeconds);
                 while(Preparation>0){yield return null;Preparation=Mathf.Max(0,Preparation-Time.deltaTime);}
@@ -119,10 +159,10 @@ namespace Game.Gameplay
                         if(tower && tower.IsAlive)tower.ApplyResonanceBuff(12f);
                 GameEvents.RaiseWaveStarted(0, i);
                 GameEvents.RaiseBattleStateChanged(BattleState.Fighting);
-                Debug.Log($"[WaveManager] 第 {i + 1}/{waveCount} 波开始：{BuildPreviewText(i)}");
+                Debug.Log($"[WaveManager] 第 {i + 1}/{waveCount} 波开始：{BuildPreviewText(i,wave)}");
 
                 _waveActive = true;
-                yield return SpawnWave(i);
+                yield return SpawnWave(i,wave);
                 Debug.Log($"[WaveManager] 第 {i + 1}/{waveCount} 波生成完毕，待清空 {_aliveEnemies} 个。");
 
                 // 等待本波全部敌人清空
@@ -139,12 +179,13 @@ namespace Game.Gameplay
                 }
 
                 _waveActive = false;
+                ClearedWaves=i+1;
                 GameEvents.RaiseWaveCleared(i);
                 GameEvents.RaiseBattleStateChanged(BattleState.WaveSettled);
                 Debug.Log($"[WaveManager] 第 {i + 1}/{waveCount} 波清空，进入结算。");
 
                 // 波次结算奖励：30 + 10 × 波序号
-                GameEvents.RaiseGoldChanged(30 + 10 * (i + 1));
+                GameEvents.RaiseGoldChanged(30 + 10 * (Endless ? Mathf.Min(i+1,WaveCount) : i+1));
 
                 // 选完强化再进入下一波准备，最后一波直接结算。
                 yield return new WaitForSeconds(1.2f);
@@ -154,18 +195,15 @@ namespace Game.Gameplay
             GameEvents.RaiseBattleStateChanged(BattleState.Victory);
         }
 
-        private IEnumerator SpawnWave(int waveIndex)
+        private IEnumerator SpawnWave(int waveIndex,WaveDefinition wave)
         {
-            var waves = _level.Waves;
-            if (waveIndex < 0 || waveIndex >= waves.Length) yield break;
-
-            var wave = waves[waveIndex];
             PendingEnemyCount = 0;
             if (wave.Composition == null) yield break;
             foreach (var group in wave.Composition)
                 if (group.Count > 0 && _enemyConfigs.ContainsKey(group.EnemyId))
                     PendingEnemyCount += group.Count;
 
+            var pressure=PressureAt(waveIndex);
             bool elitePending=EliteWave(waveIndex);
             int slowed=EventAt(waveIndex)==Encounter.Frost ? 6 : 0;
             foreach (var comp in wave.Composition)
@@ -180,7 +218,8 @@ namespace Game.Gameplay
                     }
 
                     bool elite=elitePending && config.EnemyId!="boss";
-                    var enemy=SpawnEnemy(config,elite);
+                    bool raider=pressure.Raiders && config.EnemyId=="runner" && i%pressure.RaiderStride==0 && !elite;
+                    var enemy=SpawnEnemy(config,elite,pressure,raider);
                     if(elite)
                     {
                         elitePending=false;
@@ -198,7 +237,7 @@ namespace Game.Gameplay
                     PendingEnemyCount--;
                     if (PendingEnemyCount > 0 && comp.SpawnInterval > 0f)
                     {
-                        yield return new WaitForSeconds(comp.SpawnInterval);
+                        yield return new WaitForSeconds(pressure.Spacing(comp.SpawnInterval));
                     }
                 }
             }
@@ -217,13 +256,14 @@ namespace Game.Gameplay
             return boss;
         }
 
-        private EnemyActor SpawnEnemy(EnemyConfig config,bool elite=false)
+        private EnemyActor SpawnEnemy(EnemyConfig config,bool elite,WavePressure pressure,bool raider)
         {
             var form = config.EnemyId == "boss" ? BossRoster.ForLevel(_level.LevelId) : BossForm.Lord;
-            return SpawnFromPool(config, elite, form);
+            return SpawnFromPool(config,elite,form,pressure:config.EnemyId=="boss" && !FullBossPressure ? pressure.ForBoss() : pressure,raider:raider);
         }
 
-        private EnemyActor SpawnFromPool(EnemyConfig config, bool elite, BossForm form, Vector3? at = null, EnemyActor owner = null)
+        private EnemyActor SpawnFromPool(EnemyConfig config, bool elite, BossForm form, Vector3? at = null, EnemyActor owner = null,
+            WavePressure pressure=default,bool raider=false)
         {
             Vector3 spawn = at ?? _level.GetSpawnPoint();
             EnemyActor enemy = null;
@@ -240,7 +280,7 @@ namespace Game.Gameplay
                 enemy = go.AddComponent<EnemyActor>();
             }
 
-            enemy.Initialize(config, _level.PathPoints, _hero, elite, form, owner);
+            enemy.Initialize(config, _level.PathPoints, _hero, elite, form, owner, pressure,raider);
 
             return enemy;
         }
@@ -252,12 +292,8 @@ namespace Game.Gameplay
             Diagnostics.LogVerbose($"[WaveManager] 减少存活计数 → {_aliveEnemies}（波次 {_currentWaveIndex + 1}）。");
         }
 
-        private string BuildPreviewText(int waveIndex)
+        private string BuildPreviewText(int waveIndex,WaveDefinition wave)
         {
-            var waves = _level.Waves;
-            if (waveIndex < 0 || waveIndex >= waves.Length) return string.Empty;
-
-            var wave = waves[waveIndex];
             var parts = new List<string>();
             if (wave.Composition != null)
             {
@@ -270,7 +306,8 @@ namespace Game.Gameplay
             }
 
             string label = wave.IsBoss ? "首领与精英  " : EliteWave(waveIndex)?"金冠先锋  ":wave.IsBreather?"补给波  ":"";
-            return $"{label}下一波 {waveIndex + 1}/{WaveCount}：{string.Join("、", parts)}";
+            string number=Endless ? $"无尽 {waveIndex+1}" : $"{(Challenge?"挑战":"下一波")} {waveIndex+1}/{WaveCount}";
+            return $"{label}{number}：{string.Join("、", parts)}";
         }
 
         private void OnEnable()

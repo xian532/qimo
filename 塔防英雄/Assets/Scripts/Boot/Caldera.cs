@@ -172,7 +172,7 @@ namespace Game.Boot
             heart.localRotation = Quaternion.Inverse(orbit.localRotation)*Quaternion.Euler(0,t*55,0);
             heart.position = orbit.position+Vector3.up*(.12f*Mathf.Sin(t*2)-damage*.26f);
             int mask = 0;
-            if (waves.CurrentWaveIndex == waves.WaveCount-1)
+            if (waves.IsBossWave(waves.CurrentWaveIndex))
             {
                 // The second priest arrives late. Recompute both bits after pooling or death.
                 var active = EnemyRegistry.Active;
